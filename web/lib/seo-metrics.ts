@@ -1,4 +1,4 @@
-import { formatCompact, formatNumber, formatPercent } from "@/lib/format";
+import { formatCompact, formatNumber, formatPercent, formatSigned } from "@/lib/format";
 import type { SeoTotals } from "@/lib/types";
 
 // SEO の指標の計算と書き方（docs/01_design/screen_design.md §7）
@@ -54,24 +54,18 @@ export function formatMetricAxis(value: number, metric: SeoMetric): string {
   return formatCompact(value);
 }
 
-function signed(value: number, digits: number, unit: string): string {
-  const text = Math.abs(value).toFixed(digits);
-  if (Number(text) === 0) return `±0${unit}`;
-  return `${value > 0 ? "+" : "-"}${text}${unit}`;
-}
-
 // 比べる期間との差。クリック・表示回数は増減率、CTR は pt。
 // 掲載順位は数字が小さいほど上なので「◯ 上がった／下がった」と書く（+／- は使わない）
 export function formatChange(current: SeoTotals, previous: SeoTotals | null, metric: SeoMetric): string | null {
   if (previous === null) return null;
   if (metric === "clicks" || metric === "impressions") {
     const before = previous[metric];
-    return before ? signed(((current[metric] - before) / before) * 100, 1, "%") : "—";
+    return before ? formatSigned(((current[metric] - before) / before) * 100, 1, "%") : "—";
   }
   const now = metricValue(current, metric);
   const before = metricValue(previous, metric);
   if (now === null || before === null) return "—";
-  if (metric === "ctr") return signed((now - before) * 100, 1, "pt");
+  if (metric === "ctr") return formatSigned((now - before) * 100, 1, "pt");
   const moved = Math.abs(before - now).toFixed(1);
   if (Number(moved) === 0) return "変わらない";
   return `${moved} ${before > now ? "上がった" : "下がった"}`;

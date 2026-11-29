@@ -4,20 +4,18 @@
 """
 
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
 
 from glance.auth.deps import CurrentUser, Db
 from glance.errors import AppError
+from glance.jst import JST
 from glance.seo.demo import demo_seo
 from glance.seo.periods import CompareName, Engine, PeriodError, PeriodName
 from glance.seo.schemas import Seo
 from glance.seo.service import seo_report
 
 router = APIRouter(prefix="/api")
-
-JST = ZoneInfo("Asia/Tokyo")
 
 
 @router.get("/seo")

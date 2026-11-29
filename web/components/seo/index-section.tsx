@@ -4,17 +4,16 @@ import { useState } from "react";
 
 import { Segmented } from "@/components/segmented";
 import { SelectPrompt } from "@/components/site-selection";
-import { DateLineChart, type DateRow } from "@/components/seo/date-line-chart";
+import { DateLineChart, type DateRow } from "@/components/date-line-chart";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCompact, formatDate, formatNumber, formatPercent } from "@/lib/format";
 import type { SeoEngine, SeoSite } from "@/lib/types";
+import { NUM } from "@/lib/utils";
 
 // インデックス（docs/01_design/screen_design.md §7）。日ごとの推移のすぐ下に、Google と Bing で同じ形で出す。
 // サイトごとの表（サイトマップの URL・インデックス・割合）と、推移のグラフ。
 // Google は、Search Console の API ではインデックス登録の数を取れないので、期間中に検索に1回でも出た
 // （imp 1回以上の）ページを目安にする。Bing は、Bing のインデックス数（クロールの数字）を使う
-
-const NUM = "text-right tabular-nums";
 
 type CrawlMetric = "indexed" | "crawled" | "errors";
 const CRAWL_LABELS: Record<CrawlMetric, string> = { indexed: "インデックス数", crawled: "クロール数", errors: "クロールエラー" };

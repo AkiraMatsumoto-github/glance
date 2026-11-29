@@ -7,7 +7,7 @@ import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
 import { AddSiteDialog } from "@/components/sites/add-site-dialog";
 import { DeleteSiteDialog } from "@/components/sites/delete-site-dialog";
-import { BingDialog, GscDialog } from "@/components/sites/link-dialogs";
+import { BingDialog, CloudflareDialog, GscDialog } from "@/components/sites/link-dialogs";
 import { LOCKED, Locked } from "@/components/sites/locked";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,7 @@ import type { Site } from "@/lib/types";
 
 // サイト設定の中身（docs/01_design/screen_design.md §4・§6）。
 // 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない。
-// GA4・Search Console・Bing は、見やすさのため列を分ける
+// GA4・Search Console・Bing・Cloudflare は、見やすさのため列を分ける
 export function SitesView({ demo = false }: { demo?: boolean }) {
   const base = demo ? "/api/demo" : "/api";
   const [sites, setSites] = useState<Site[] | null>(null);
@@ -26,6 +26,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
   const [deleting, setDeleting] = useState<Site | null>(null);
   const [gscSite, setGscSite] = useState<Site | null>(null);
   const [bingSite, setBingSite] = useState<Site | null>(null);
+  const [cloudflareSite, setCloudflareSite] = useState<Site | null>(null);
 
   const load = useCallback(
     () =>
@@ -80,7 +81,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
             </p>
           ) : (
             // スマホでは名前の欄が潰れないよう、表に最小の幅を付けて横にスクロールさせる（ほかの表と同じ）
-            <Table className="min-w-[800px]">
+            <Table className="min-w-[960px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-24 pl-4">並び</TableHead>
@@ -88,6 +89,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
                   <TableHead>GA4</TableHead>
                   <TableHead>Search Console</TableHead>
                   <TableHead>Bing</TableHead>
+                  <TableHead>Cloudflare</TableHead>
                   <TableHead className="w-20 pr-4" />
                 </TableRow>
               </TableHeader>
@@ -130,6 +132,9 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
                     <TableCell>
                       <LinkCell url={site.links.bing_site_url} onEdit={() => setBingSite(site)} />
                     </TableCell>
+                    <TableCell>
+                      <LinkCell url={site.links.cloudflare_zone} onEdit={() => setCloudflareSite(site)} />
+                    </TableCell>
                     <TableCell className="pr-4 text-right">
                       <Locked demo={demo}>
                         <Button variant="destructive" size="sm" disabled={demo} onClick={() => setDeleting(site)}>
@@ -157,6 +162,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
 
         <GscDialog site={gscSite} base={base} demo={demo} onClose={() => setGscSite(null)} onSaved={load} />
         <BingDialog site={bingSite} base={base} demo={demo} onClose={() => setBingSite(null)} onSaved={load} />
+        <CloudflareDialog site={cloudflareSite} base={base} demo={demo} onClose={() => setCloudflareSite(null)} onSaved={load} />
 
         <DeleteSiteDialog site={deleting} onClose={() => setDeleting(null)} onDelete={remove} />
       </PageBody>
@@ -198,7 +204,7 @@ function NameInput({ site, readOnly, onSave }: { site: Site; readOnly: boolean; 
   );
 }
 
-// Search Console・Bing の紐づけ。サイトの URL は出さず「連携あり／連携なし」だけにする（ホバーで紐づけ先）。
+// Search Console・Bing・Cloudflare の紐づけ。サイトの URL は出さず「連携あり／連携なし」だけにする（ホバーで紐づけ先）。
 // 状態の色は、アイコンと文と一緒に使う（design_guideline.md §2.3）
 function LinkCell({ url, onEdit }: { url: string | null; onEdit: () => void }) {
   return (

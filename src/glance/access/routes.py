@@ -1,18 +1,18 @@
-"""アクセスの画面の API（technical_design.md §6.6）。いまはデモ（ダミーの数字）だけ。ログイン不要。
+"""アクセスの画面の API（technical_design.md §6.6）。本物（/api/access…）とデモ（/api/demo/access…）は同じ形。
 
-    GET /api/demo/access                            全サイトの様子（カードとグラフ）
-    GET /api/demo/access/sites/{site_id}            1つのサイトの表（名前（UA）・IP・ページ）
-    GET /api/demo/access/sites/{site_id}/item       表の行を押したときの中身（kind=ip|agent|page、value=IP・名前の行の印・パス）
-    GET /api/demo/access/crawlers                   クローラーの表（運営会社ごと×全サイト）
-    GET /api/demo/access/crawlers/item              クローラーの行を押したときの中身（key=行の印。サイトごとの推移）
+    GET /api/access                            全サイトの様子（カードとグラフ）
+    GET /api/access/sites/{site_id}            1つのサイトの表（UA・ページ）
+    GET /api/access/sites/{site_id}/item       表の行を押したときの中身（kind=agent|page、value=UA の行の印・パス）
+    GET /api/access/crawlers                   クローラーの表（運営会社ごと×全サイト）
+    GET /api/access/crawlers/item              クローラーの行を押したときの中身（key=行の印。サイトごとの推移）
 
 どれも period（last_24_hours・last_7_days・last_30_days）と compare（previous_period・none）を受ける。
-DB・Cloudflare・利用者のデータには触れない。
+本物はログインが要り、取り込んで貯めた数から作る（glance/access/service.py）。Cloudflare はここでは呼ばない。
+デモはログイン不要で、ダミーの数字だけを返す（glance/access/demo.py。DB・Cloudflare・利用者のデータには触れない）。
 """
 
 from datetime import datetime
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query
 
@@ -27,56 +27,129 @@ from glance.access.schemas import (
     CrawlerItem,
     ItemKind,
 )
+from glance.access.service import access_crawler, access_crawlers, access_item, access_overview, access_site
+from glance.auth.deps import CurrentUser, Db
 from glance.errors import AppError
+from glance.ids import IdPath
+from glance.jst import JST
 
-router = APIRouter(prefix="/api/demo/access")
-
-JST = ZoneInfo("Asia/Tokyo")
+router = APIRouter(prefix="/api")
 
 
 def _now() -> datetime:
     return datetime.now(JST)
 
 
-@router.get("")
+Value = Annotated[str, Query(min_length=1, max_length=2000)]
+Key = Annotated[str, Query(min_length=1, max_length=200)]
+SITE_NOT_FOUND = "サイトが見つかりません"
+ITEM_NOT_FOUND = "この期間に、その UA・ページのリクエストはありません"
+CRAWLER_NOT_FOUND = "この期間に、そのクローラーのリクエストはありません"
+
+
+# --- 本物 ---------------------------------------------------------------------------------------
+
+
+@router.get("/access")
+async def real_overview(
+    db: Db, user: CurrentUser, period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period"
+) -> Access:
+    return await access_overview(db, user.tenant_id, period, compare, _now())
+
+
+@router.get("/access/sites/{site_id}")
+async def real_site(
+    site_id: IdPath,
+    db: Db,
+    user: CurrentUser,
+    period: AccessPeriod = "last_24_hours",
+    compare: AccessCompare = "previous_period",
+) -> AccessSiteDetail:
+    detail = await access_site(db, user.tenant_id, site_id, period, compare, _now())
+    if detail is None:
+        raise AppError(404, "not_found", SITE_NOT_FOUND)
+    return detail
+
+
+@router.get("/access/sites/{site_id}/item")
+async def real_item(
+    site_id: IdPath,
+    kind: ItemKind,
+    value: Value,
+    db: Db,
+    user: CurrentUser,
+    period: AccessPeriod = "last_24_hours",
+    compare: AccessCompare = "previous_period",
+) -> AccessItem:
+    found = await access_item(db, user.tenant_id, site_id, kind, value, period, compare, _now())
+    if found is None:
+        raise AppError(404, "not_found", ITEM_NOT_FOUND)
+    return found
+
+
+@router.get("/access/crawlers")
+async def real_crawlers(
+    db: Db, user: CurrentUser, period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period"
+) -> AccessCrawlers:
+    return await access_crawlers(db, user.tenant_id, period, compare, _now())
+
+
+@router.get("/access/crawlers/item")
+async def real_crawler(
+    key: Key,
+    db: Db,
+    user: CurrentUser,
+    period: AccessPeriod = "last_24_hours",
+    compare: AccessCompare = "previous_period",
+) -> CrawlerItem:
+    found = await access_crawler(db, user.tenant_id, key, period, compare, _now())
+    if found is None:
+        raise AppError(404, "not_found", CRAWLER_NOT_FOUND)
+    return found
+
+
+# --- デモ（ログイン不要。見るだけ）-----------------------------------------------------------------
+
+
+@router.get("/demo/access")
 async def overview(period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period") -> Access:
     return demo_access(period, compare, _now())
 
 
-@router.get("/sites/{site_id}")
+@router.get("/demo/access/sites/{site_id}")
 async def site(site_id: int, period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period") -> AccessSiteDetail:
     detail = demo_access_site(site_id, period, compare, _now())
     if detail is None:
-        raise AppError(404, "not_found", "サイトが見つかりません")
+        raise AppError(404, "not_found", SITE_NOT_FOUND)
     return detail
 
 
-@router.get("/sites/{site_id}/item")
+@router.get("/demo/access/sites/{site_id}/item")
 async def item(
     site_id: int,
     kind: ItemKind,
-    value: Annotated[str, Query(min_length=1, max_length=2000)],
+    value: Value,
     period: AccessPeriod = "last_24_hours",
     compare: AccessCompare = "previous_period",
 ) -> AccessItem:
     found = demo_access_item(site_id, kind, value, period, compare, _now())
     if found is None:
-        raise AppError(404, "not_found", "この期間に、その IP・名前・ページのリクエストはありません")
+        raise AppError(404, "not_found", ITEM_NOT_FOUND)
     return found
 
 
-@router.get("/crawlers")
+@router.get("/demo/access/crawlers")
 async def crawlers(period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period") -> AccessCrawlers:
     return demo_access_crawlers(period, compare, _now())
 
 
-@router.get("/crawlers/item")
+@router.get("/demo/access/crawlers/item")
 async def crawler(
-    key: Annotated[str, Query(min_length=1, max_length=200)],
+    key: Key,
     period: AccessPeriod = "last_24_hours",
     compare: AccessCompare = "previous_period",
 ) -> CrawlerItem:
     found = demo_access_crawler(key, period, compare, _now())
     if found is None:
-        raise AppError(404, "not_found", "この期間に、そのクローラーのリクエストはありません")
+        raise AppError(404, "not_found", CRAWLER_NOT_FOUND)
     return found

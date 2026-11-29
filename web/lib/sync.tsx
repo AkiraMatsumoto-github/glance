@@ -1,62 +1,88 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
-import type { SyncStatus } from "@/lib/types";
+import type { SyncSource, SyncStatus } from "@/lib/types";
 
 // 取り込み中のあいだ、様子を聞く間隔
 const POLL_MS = 10_000;
 
 type SyncState = {
-  running: boolean; // 取り込みが動いているか
-  finished: number; // 取り込みが終わった回数。SEO の画面は、増えたら数字を読み直す
+  running: SyncSource[]; // 取り込みが動いているソース
+  finished: Record<SyncSource, number>; // ソースごとの、取り込みが終わった回数。画面は、増えたら数字を読み直す
+  request: () => void; // 取り込みを頼む（画面を移ったときと同じ）
 };
 
-// ログイン後の画面の外（デモ）では、いつも「動いていない」
-const SyncContext = createContext<SyncState>({ running: false, finished: 0 });
+const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0 };
+
+// ログイン後の画面の外（デモ）では、いつも「動いていない」。頼んでも何もしない
+const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined });
 
 // 画面を開いたときの取り込み（docs/01_design/screen_design.md §1）。ログイン後の画面を開くたびに API に頼む。
-// 今日まだ取っていない紐づけがあれば、API が裏で取り込む（1日に何回頼んでも、紐づけごとに1回だけ）。
-// 取り込み中なら、終わるまで様子を聞く
+// まだ取っていない紐づけがあれば、API が裏で取り込む（Search Console・Bing は紐づけごとに1日1回、
+// Cloudflare は前に取ってから10分たっていれば）。取り込み中なら、終わるまで様子を聞く。
+// 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare だけを見る。2026-11-29）
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [running, setRunning] = useState(false);
-  const [finished, setFinished] = useState(0);
+  const [running, setRunning] = useState<SyncSource[]>([]);
+  const [finished, setFinished] = useState(NONE);
+  const current = useRef<SyncSource[]>([]);
+  // 送った順の番号と、合わせた応答の番号。後から届いた古い応答で上書きしない（POST と GET が行き違ったときなど）
+  const sent = useRef(0);
+  const applied = useRef(0);
+
+  // API が返した「いま動いているソース」に合わせる。前に動いていて、もう動いていないソースは、終わった回数を増やす
+  const update = useCallback((id: number, next: SyncSource[]) => {
+    if (id < applied.current) return;
+    applied.current = id;
+    const done = current.current.filter((s) => !next.includes(s));
+    current.current = next;
+    setRunning(next);
+    if (done.length > 0) {
+      setFinished((prev) => {
+        const counts = { ...prev };
+        for (const s of done) counts[s] += 1;
+        return counts;
+      });
+    }
+  }, []);
+
+  // POST は取り込みを頼む（画面を移ったとき・「更新」）、GET は様子を聞くだけ
+  const call = useCallback(
+    (method: "POST" | "GET") => {
+      const id = ++sent.current;
+      api<SyncStatus>("/api/sync", { method }).then(
+        (status) => update(id, status.running),
+        () => undefined, // 頼めなくても、画面はそのまま使える（前に取り込んだ数字を出す）
+      );
+    },
+    [update],
+  );
+  const request = useCallback(() => call("POST"), [call]);
 
   // 画面を移るたびに頼む（サイトを紐づけた後に SEO の画面へ移ったときも、その場で取る）
   useEffect(() => {
-    let cancelled = false;
-    api<SyncStatus>("/api/sync", { method: "POST" }).then(
-      (status) => {
-        if (!cancelled && status.running) setRunning(true);
-      },
-      () => undefined, // 頼めなくても、画面はそのまま使える（前に取り込んだ数字を出す）
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
+    request();
+  }, [pathname, request]);
 
+  const active = running.length > 0;
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => {
-      api<SyncStatus>("/api/sync").then(
-        (status) => {
-          if (status.running) return;
-          setRunning(false);
-          setFinished((n) => n + 1);
-        },
-        () => undefined,
-      );
-    }, POLL_MS);
+    if (!active) return;
+    const timer = setInterval(() => call("GET"), POLL_MS);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [active, call]);
 
-  return <SyncContext value={{ running, finished }}>{children}</SyncContext>;
+  return <SyncContext value={{ running, finished, request }}>{children}</SyncContext>;
 }
 
-export function useSync(): SyncState {
-  return useContext(SyncContext);
+// 画面が見るソースだけの様子。running はそのどれかが取り込み中か、finished はそのどれかの取り込みが終わった回数の合計
+export function useSync(sources: SyncSource[]) {
+  const state = useContext(SyncContext);
+  return {
+    running: sources.some((s) => state.running.includes(s)),
+    finished: sources.reduce((n, s) => n + state.finished[s], 0),
+    request: state.request,
+  };
 }

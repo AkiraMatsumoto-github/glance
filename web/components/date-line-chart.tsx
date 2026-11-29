@@ -3,12 +3,11 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TooltipContentProps } from "recharts";
 
-import { formatDate, formatShortDate } from "@/lib/format";
+import { TOTAL_COLOR, TOTAL_KEY, formatDate, formatShortDate } from "@/lib/format";
 
-// 日ごとの折れ線（docs/01_design/screen_design.md §5・§7、design_guideline.md §5）。
-// SEO の日ごとの推移と、インデックスの節（Google は日ごとの検索に出たページ数、Bing はクロールの数字）で使う。
-// アクセスの画面（§9）では、時刻つきの区切り（1時間・1日）にも使う（目盛りとカードの見出しの書き方を渡す）。補助線は横だけ、縦軸は右、各値に点、
-// ホバーで縦線と全系列の値のカード。比べる期間は、同じ色の薄い破線で重ねる
+// 区切りごとの折れ線（docs/01_design/screen_design.md §5・§7・§9、design_guideline.md §5）。
+// SEO の日ごとの推移とインデックスの節、アクセスの画面の推移（1時間・1日。目盛りとカードの見出しの書き方を渡す）で使う。
+// 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード。比べる期間は、同じ色の薄い破線で重ねる
 
 // 比べる期間の破線の濃さ。この期間の線より目立たないよう薄くする（凡例の破線もこれに合わせる）
 export const COMPARE_OPACITY = 0.45;
@@ -34,8 +33,51 @@ type ChartProps = {
   tickFormat?: (key: string) => string; // 横軸の目盛り（既定は 11/23）
   // ホバーのカードの列の見出し。main はこの期間の値（比べる期間の列で、年が違うかを見るため）
   headFormat?: (key: string, main: string) => string;
-  dots?: boolean; // 各値に点を付けるか（区切りが多いと点で線が読みにくいので、付けない）
 };
+
+// サイトの線の列の名前（s1・s2…）と、比べる期間の列の名前（s1_cmp）
+export const siteKey = (siteId: number) => `s${siteId}`;
+export const compareKey = (key: string) => `${key}_cmp`;
+
+// サイトごとの線と、合計の線（showTotal のとき）。showCompare なら、比べる期間の破線も重ねる
+export function siteSeries(
+  sites: { site_id: number; name: string }[],
+  colors: Map<number, string>,
+  showCompare: boolean,
+  showTotal: boolean,
+): Series[] {
+  const withCompare = (key: string) => (showCompare ? compareKey(key) : undefined);
+  return [
+    ...sites.map((s) => ({ key: siteKey(s.site_id), name: s.name, color: colors.get(s.site_id), compareKey: withCompare(siteKey(s.site_id)) })),
+    ...(showTotal ? [{ key: TOTAL_KEY, name: "合計", color: TOTAL_COLOR, compareKey: withCompare(TOTAL_KEY), total: true }] : []),
+  ];
+}
+
+// 区切りごとの行（サイトごとの値と合計）。比べる期間は、何番目の区切りかでそろえて同じ行に入れる
+export function siteRows<S extends { site_id: number }, P>(
+  sites: S[],
+  points: (site: S) => P[],
+  comparePoints: (site: S) => P[] | null | undefined,
+  time: (point: P) => string,
+  value: (point: P) => number | null,
+  total: (points: P[]) => number | null,
+  withCompare: boolean,
+): DateRow[] {
+  const first = sites[0];
+  if (!first) return [];
+  return points(first).map((point, i) => {
+    const compareFirst = comparePoints(first)?.[i];
+    const row: DateRow = { date: time(point), compare_date: withCompare && compareFirst ? time(compareFirst) : null };
+    for (const site of sites) {
+      row[siteKey(site.site_id)] = value(points(site)[i]);
+      const before = comparePoints(site)?.[i];
+      if (row.compare_date && before) row[compareKey(siteKey(site.site_id))] = value(before);
+    }
+    row[TOTAL_KEY] = total(sites.map((s) => points(s)[i]));
+    if (row.compare_date) row[compareKey(TOTAL_KEY)] = total(sites.flatMap((s) => comparePoints(s)?.[i] ?? []));
+    return row;
+  });
+}
 
 // 既定の見出し。前年と比べるときは、年が違うことがわかるよう、比べる日に年を付ける
 function dateHead(key: string, main: string): string {
@@ -83,7 +125,7 @@ function TooltipCard({ active, payload, series, title, format, headFormat = date
 }
 
 export function DateLineChart(props: ChartProps) {
-  const { rows, series, axisFormat, fitToValues = false, tickFormat = formatShortDate, dots = true } = props;
+  const { rows, series, axisFormat, fitToValues = false, tickFormat = formatShortDate } = props;
   // 横軸の目盛りは、始め・真ん中・終わりの3つ
   const ticks = rows.length ? [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])].map((i) => rows[i].date) : [];
 
@@ -141,7 +183,7 @@ export function DateLineChart(props: ChartProps) {
               strokeWidth={2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              dot={dots ? { r: 3, fill: s.color, stroke: "var(--surface)", strokeWidth: 1.5 } : false}
+              dot={{ r: 3, fill: s.color, stroke: "var(--surface)", strokeWidth: 1.5 }}
               activeDot={{ r: 5, fill: s.color, stroke: "var(--surface)", strokeWidth: 2 }}
               isAnimationActive={false}
             />

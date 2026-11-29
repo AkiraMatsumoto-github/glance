@@ -1,15 +1,8 @@
 import { LogIn } from "lucide-react";
 import Link from "next/link";
 
-import { HeaderNav } from "@/components/app-header";
+import { DEMO_NAV, HeaderNav } from "@/components/app-header";
 import { buttonVariants } from "@/components/ui/button";
-
-const NAV = [
-  { href: "/demo", label: "リアルタイム" },
-  { href: "/demo/seo", label: "SEO" },
-  { href: "/demo/access", label: "アクセス" },
-  { href: "/demo/settings/sites", label: "サイト設定" },
-];
 
 // デモの画面の共通部分（docs/01_design/screen_design.md §6）。ログインせずに、ダミーの数字で画面を見る。
 // ヘッダーは「Glance」「デモ」の印、デモの画面のメニュー、「ログイン」だけ（ログアウトは出さない）
@@ -25,7 +18,7 @@ export default function DemoLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <span className="rounded-md bg-hover px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ink-2">デモ</span>
           </div>
-          <HeaderNav items={NAV} />
+          <HeaderNav items={DEMO_NAV} />
           <Link
             href="/login"
             aria-label="ログイン"

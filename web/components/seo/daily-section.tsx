@@ -3,11 +3,10 @@
 import { useState } from "react";
 
 import { Segmented } from "@/components/segmented";
-import { COMPARE_OPACITY, type DateRow, DateLineChart, type Series } from "@/components/seo/date-line-chart";
+import { COMPARE_OPACITY, DateLineChart, siteRows, siteSeries } from "@/components/date-line-chart";
 import { SeriesLegend } from "@/components/series-legend";
 import { SelectPrompt } from "@/components/site-selection";
 import { Checkbox } from "@/components/ui/checkbox";
-import { TOTAL_COLOR, TOTAL_KEY } from "@/lib/format";
 import {
   METRIC_LABELS,
   type SeoMetric,
@@ -19,24 +18,6 @@ import {
 import type { SeoEngine, SeoSite } from "@/lib/types";
 
 // SEO の画面の「日ごとの推移」（docs/01_design/screen_design.md §7）。選んだサイトと合計の線
-
-// 日ごとの推移の行。比べる期間は、期間の何日目かでそろえて同じ行に入れる
-function dailyRows(sites: SeoSite[], metric: SeoMetric, withCompare: boolean): DateRow[] {
-  const days = sites[0]?.daily ?? [];
-  return days.map((day, i) => {
-    const row: DateRow = { date: day.date, compare_date: withCompare ? sites[0].compare_daily?.[i]?.date : null };
-    for (const site of sites) {
-      row[`s${site.site_id}`] = metricValue(site.daily[i], metric);
-      const before = site.compare_daily?.[i];
-      if (withCompare && before) row[`s${site.site_id}_cmp`] = metricValue(before, metric);
-    }
-    row[TOTAL_KEY] = metricValue(addTotals(sites.map((s) => s.daily[i])), metric);
-    if (row.compare_date) {
-      row[`${TOTAL_KEY}_cmp`] = metricValue(addTotals(sites.flatMap((s) => s.compare_daily?.[i] ?? [])), metric);
-    }
-    return row;
-  });
-}
 
 export function DailySection({
   engine,
@@ -59,17 +40,7 @@ export function DailySection({
   const metrics: SeoMetric[] = engine === "bing" ? ["clicks", "impressions"] : ["clicks", "impressions", "ctr", "position"];
   const chartMetric = metrics.includes(metric) ? metric : "clicks";
 
-  const series: Series[] = [
-    ...sites.map((s) => ({
-      key: `s${s.site_id}`,
-      name: s.name,
-      color: colors.get(s.site_id),
-      compareKey: showCompare ? `s${s.site_id}_cmp` : undefined,
-    })),
-    ...(showTotal
-      ? [{ key: TOTAL_KEY, name: "合計", color: TOTAL_COLOR, compareKey: showCompare ? `${TOTAL_KEY}_cmp` : undefined, total: true }]
-      : []),
-  ];
+  const series = siteSeries(sites, colors, showCompare, showTotal);
 
   return (
     <section className="rounded-xl border bg-surface">
@@ -104,7 +75,15 @@ export function DailySection({
       <div className="px-2 py-4">
         {sites.length > 0 ? (
           <DateLineChart
-            rows={dailyRows(sites, chartMetric, showCompare)}
+            rows={siteRows(
+              sites,
+              (s) => s.daily,
+              (s) => s.compare_daily,
+              (d) => d.date,
+              (d) => metricValue(d, chartMetric),
+              (days) => metricValue(addTotals(days), chartMetric),
+              showCompare,
+            )}
             series={series}
             title={METRIC_LABELS[chartMetric]}
             format={(v) => formatMetric(v, chartMetric)}

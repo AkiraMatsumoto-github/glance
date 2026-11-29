@@ -10,12 +10,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatNumber } from "@/lib/format";
 import { ctr, formatMetric } from "@/lib/seo-metrics";
 import type { SeoSite } from "@/lib/types";
+import { NUM } from "@/lib/utils";
 
 // クエリ・ページの一覧（docs/01_design/screen_design.md §7）。選んだサイトをまとめて、クリックの多い順に20件。
 // 「もっと見る」で100件まで。「増えた／減った」で、比べる期間との差の大きい順に並べ替える。
 // API はサイトごとの上位100件を返すので、どのサイトの組み合わせでも上位100件はこの中に入る
 
-const NUM = "text-right tabular-nums";
 const LIMIT = 20;
 const MAX = 100;
 

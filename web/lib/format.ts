@@ -90,15 +90,16 @@ function partsOf(iso: string): Record<string, string> {
 }
 
 // 11月29日 14:32（年・曜日は要るところだけ）
-export function formatDateTime(iso: string, { year = false, weekday = false } = {}): string {
+export function formatDateTime(iso: string): string {
   const p = partsOf(iso);
-  return `${year ? `${p.year}年` : ""}${p.month}月${p.day}日${weekday ? `（${p.weekday}）` : ""} ${p.hour}:${p.minute}`;
+  return `${p.month}月${p.day}日 ${p.hour}:${p.minute}`;
 }
 
-// 14:32
-export function formatClock(iso: string): string {
-  const p = partsOf(iso);
-  return `${p.hour}:${p.minute}`;
+// 符号付きの差（+12%・-0.5pt）。0 になる差は「±0」
+export function formatSigned(value: number, digits: number, unit: string): string {
+  const text = Math.abs(value).toFixed(digits);
+  if (Number(text) === 0) return `±0${unit}`;
+  return `${value > 0 ? "+" : "-"}${text}${unit}`;
 }
 
 // 軸の目盛り。時（14時）か、日付（11/29）

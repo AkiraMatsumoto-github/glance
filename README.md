@@ -1,6 +1,6 @@
 # glance
 
-GA4・Search Console・Bing のデータを取り込み、管理コンソールで AI に質問すると集計結果をグラフ・表で返す分析ツール（AI の部分はまだ作っていない）。最初は LogiShift で使い、将来は外販する。
+GA4・Search Console・Bing・Cloudflare のデータを取り込み、管理コンソールで AI に質問すると集計結果をグラフ・表で返す分析ツール（AI の部分はまだ作っていない）。最初は LogiShift で使い、将来は外販する。
 
 ## いまできること
 
@@ -9,9 +9,10 @@ GA4・Search Console・Bing のデータを取り込み、管理コンソール�
 - リアルタイム（`/`）: Google でログインし、GA4 のリアルタイムの数字を出す
 - SEO（`/seo`）: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ）。
   取り込みは、ログイン中に画面を開いたときに API が裏で行う（連携ごとに1日1回。新しいサイトは3ヶ月前の月初から。[technical_design.md](docs/01_design/technical_design.md) §6.5）
-- サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing の連携
+- サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing・Cloudflare の連携
 - デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
-- アクセス（いまはデモだけ。`/demo/access`）: Cloudflare のリクエストの数字（IP・UA・ページ・ブロック・チャレンジ）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）
+- アクセス（`/access`）: Cloudflare から取り込んだリクエストの数字（クローラー・UA・ページ・ブロック・チャレンジ。IP は取らない）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）。
+  取り込みは、ログイン中に画面を開いたとき、前に取ってから10分たっていれば行う（1日ごとはずっと貯め、1時間ごとは直近48時間だけ。[data_sources.md](docs/01_design/data_sources.md) §8）
 - プライバシーポリシー（`/privacy`）・利用規約（`/terms`）: Google の同意画面の設定に入れるページ（[screen_design.md](docs/01_design/screen_design.md) §8）。
   取り込むもの・使い道・保存のしかたを変えたら、プライバシーポリシーも直す
 
@@ -54,8 +55,8 @@ Google・Bing を使わずに、ダミーの数字で動かすこともできる
    手で取りたいとき・様子を見たいときは、取り込みのコマンドも使える（表・期間・行数・成否を1行ずつ出す）:
 
    ```bash
-   uv run python -m glance.sync                 # 連携した全サイトの Search Console と Bing
-   uv run python -m glance.sync --source bing   # Bing だけ（--site <サイト ID> で絞れる）
+   uv run python -m glance.sync                 # 連携した全サイトの Search Console・Bing・Cloudflare
+   uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare も選べる。--site <サイト ID> で絞れる）
    uv run python -m glance.sync --months 16     # Search Console の過去分（初回は3ヶ月前からなので、それより前が要るとき）
    ```
 
@@ -92,7 +93,7 @@ CI は使わず、直した人（Claude も含む）が手で流す。
 
 - 不具合を直したら、その不具合が起きる形のテストを足す（同じ不具合を2度出さないため）。
 - API・取り込みを足したら、決めた動きに加えて「ログインが要る」「ほかの顧客のものに触れない」を確かめる。デモの API は「DB・Google・Bing に触れない」を確かめる。
-- テストでは本物の Google・Bing につながない（ダミーか差し替え。`tests/conftest.py` の `google`・`bing`）。
+- テストでは本物の Google・Bing・Cloudflare につながない（ダミーか差し替え。`tests/conftest.py` の `google`・`bing`・`cloudflare`）。
 
 **注意**: pytest は `.env` の DB サーバーに `glance_test` を作り直す。`.env` の DB を本番に向けたまま流さない。
 

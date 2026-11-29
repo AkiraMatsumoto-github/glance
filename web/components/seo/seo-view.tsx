@@ -25,7 +25,8 @@ const ENGINE_LABELS: Record<SeoEngine, string> = { google: "Search Console", bin
 // 本物（/api/seo）とデモ（/api/demo/seo）で共通にし、取り元だけを変える（デモでは取り込まない）
 export function SeoView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<SeoFilter>(DEFAULT_FILTER);
-  const sync = useSync();
+  // Search Console・Bing の取り込みだけを見る（Cloudflare の取り込みでは「取り込み中」を出さず、読み直さない）
+  const sync = useSync(["gsc", "bing"]);
   const { data, error, loading, reload } = useCachedData<Seo>(seoUrl(endpoint, filter), lastResults, sync.finished);
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));

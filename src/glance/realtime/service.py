@@ -8,13 +8,12 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from glance.google.client import BreakdownRow, EventRow, GoogleClient, GooglePermissionDenied, GoogleQuotaExceeded, ReauthRequired, Totals
+from glance.jst import JST
 
 log = logging.getLogger(__name__)
 
-JST = ZoneInfo("Asia/Tokyo")
 MINUTES = 30
 TOP_PAGES = 20
 TOP_EVENTS = 20  # 画面では、選んだサイトを合わせて回数の多い10件を出す

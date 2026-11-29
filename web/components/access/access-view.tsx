@@ -5,13 +5,14 @@ import { useState } from "react";
 import { AccessBar, type AccessFilter, DEFAULT_ACCESS_FILTER, accessQuery } from "@/components/access/access-bar";
 import { AccessCards } from "@/components/access/access-cards";
 import { AccessChart } from "@/components/access/access-chart";
-import { AgentTable, IpTable, PageTable } from "@/components/access/access-tables";
+import { AgentTable, PageTable } from "@/components/access/access-tables";
 import { CrawlerDialog, CrawlerTable } from "@/components/access/crawler-table";
 import { ItemDialog, type OpenItem } from "@/components/access/item-dialog";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
-import { PageBar, PageBody } from "@/components/page-bar";
-import { useSiteSelection } from "@/components/site-selection";
+import { CONTROL, PageBar, PageBody } from "@/components/page-bar";
+import { EmptySites, useSiteSelection } from "@/components/site-selection";
+import { useSync } from "@/lib/sync";
 import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
@@ -20,14 +21,16 @@ const lastResults = new Map<string, Access>();
 const lastDetails = new Map<string, AccessSiteDetail>();
 const lastCrawlers = new Map<string, AccessCrawlers>();
 
-const CONTROL = "h-8 rounded-md border border-input bg-surface px-2 text-sm";
-
 // アクセスの画面の中身（docs/01_design/screen_design.md §9）。上で全サイトの様子（カード・推移）を見て、
-// 下で1つのサイトの内訳（UA・IP・ページ）を見る。いまはデモ（/api/demo/access）だけ。
-// 開いたとき・条件を変えたとき・「更新」を押したときに取る
+// 下で1つのサイトの内訳（UA・ページ）を見る。本物（/api/access）とデモ（/api/demo/access）で共通にし、取り元だけを変える。
+// 開いたとき・条件を変えたとき・「更新」を押したとき・取り込みが終わったときに取る。「更新」は取り込みも頼む
 export function AccessView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<AccessFilter>(DEFAULT_ACCESS_FILTER);
-  const [refresh, setRefresh] = useState(0);
+  const [reloads, setReloads] = useState(0);
+  // Cloudflare の取り込みだけを見る
+  const sync = useSync(["cloudflare"]);
+  // 「更新」を押した回数と、取り込みが終わった回数。どちらかが増えたら取り直す
+  const refresh = reloads + sync.finished;
   const query = accessQuery(filter);
   const overview = useCachedData<Access>(`${endpoint}?${query}`, lastResults, refresh);
   const data = overview.data;
@@ -56,7 +59,12 @@ export function AccessView({ endpoint }: { endpoint: string }) {
           onChange={(next) => setFilter((prev) => ({ ...prev, ...next }))}
           data={data}
           loading={loading}
-          onReload={() => setRefresh((n) => n + 1)}
+          syncing={sync.running}
+          onReload={() => {
+            // 貯めた数を読み直し、取り込みも頼む（前に取ってから10分たっていれば取り、終わるとまた読み直す）
+            setReloads((n) => n + 1);
+            sync.request();
+          }}
         />
       </PageBar>
       <PageBody>
@@ -68,7 +76,19 @@ export function AccessView({ endpoint }: { endpoint: string }) {
         {/* 取っている間は、前の数字はそのまま出し、画面の真ん中に印を出すだけにする */}
         {loading && <LoadingIndicator />}
 
-        {data && (
+        {/* 本物で、まだ連携していないとき・まだ取り込んでいないとき（デモは、いつも数字がある） */}
+        {data && data.sites.length === 0 && (
+          <EmptySites>Cloudflare と連携しているサイトがありません。サイト設定で連携してください。</EmptySites>
+        )}
+        {data && data.sites.length > 0 && data.fetched_at === null && (
+          <Notice kind="warning">
+            {sync.running
+              ? "Cloudflare の数字を取り込んでいます。終わると出ます。"
+              : "まだ Cloudflare の数字がありません。ログイン中に画面を開くと取り込みます。"}
+          </Notice>
+        )}
+
+        {data && data.sites.length > 0 && (
           <div className="space-y-5">
             <div className="space-y-2">
               <AccessCards
@@ -114,7 +134,6 @@ export function AccessView({ endpoint }: { endpoint: string }) {
             {detail.data && (
               <>
                 <AgentTable rows={detail.data.agents} hasCompare={hasCompare} onOpen={(kind, value) => setOpenItem({ kind, value })} />
-                <IpTable rows={detail.data.ips} hasCompare={hasCompare} onOpen={(kind, value) => setOpenItem({ kind, value })} />
                 <PageTable rows={detail.data.pages} onOpen={(kind, value) => setOpenItem({ kind, value })} />
               </>
             )}
@@ -127,7 +146,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
           <ItemDialog
             baseUrl={siteUrl}
             query={query}
-            hourly={data?.bucket === "hour"}
+            bucket={data?.bucket ?? "hour"}
             open={openItem}
             onOpen={setOpenItem}
             onClose={() => setOpenItem(null)}

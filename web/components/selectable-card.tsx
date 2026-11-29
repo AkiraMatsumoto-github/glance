@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
-// 数字のカードの部品（docs/01_design/design_guideline.md §6）。リアルタイムと SEO の画面で共通に使う
+// 数字のカードの部品（docs/01_design/design_guideline.md §6）。リアルタイム・SEO・アクセスの画面で共通に使う
 
 export const CARD = "relative rounded-xl border bg-surface";
 // 押せるカードは、ホバーで面を灰色にする

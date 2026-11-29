@@ -10,11 +10,14 @@ import { api } from "@/lib/api";
 import type { Me } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const NAV = [
+// ログイン後の画面のメニュー。デモは同じ並びで、道の頭に /demo を付ける（DEMO_NAV）
+export const NAV = [
   { href: "/", label: "リアルタイム" },
   { href: "/seo", label: "SEO" },
+  { href: "/access", label: "アクセス" },
   { href: "/settings/sites", label: "サイト設定" },
 ];
+export const DEMO_NAV = NAV.map((item) => ({ ...item, href: item.href === "/" ? "/demo" : `/demo${item.href}` }));
 
 // ヘッダーのメニュー。いま開いている画面を灰色の面にする。デモのヘッダーでも使う
 export function HeaderNav({ items }: { items: { href: string; label: string }[] }) {

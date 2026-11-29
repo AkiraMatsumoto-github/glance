@@ -1,44 +1,50 @@
 """画面を開いたときの取り込み（POST /api/sync・GET /api/sync。technical_design.md §6.5）。
 
-ログイン中に画面を開くと、画面が POST /api/sync を呼ぶ。紐づけ（接続設定）ごとに、今日（日本時間）その紐づけ先の
-取得ログが無ければ、API の中で裏で取り込む（2026-11-29 利用者の決定。毎日のタイマーは使わない）。
-- 1日に何回開いても、紐づけごとに1回だけ。失敗した回も数える（同じ失敗で何度も呼ばない。翌日にやり直す）
+ログイン中に画面を開くと、画面が POST /api/sync を呼ぶ。紐づけ（接続設定）ごとに、その紐づけ先の取得ログが
+新しくなければ、API の中で裏で取り込む（2026-11-29 利用者の決定。毎日のタイマーは使わない）。
+- Search Console・Bing は、1日に何回開いても紐づけごとに1回だけ（今日（日本時間）の取得ログがあれば取らない）
+- Cloudflare（アクセス）は、前に取ってから10分たっていれば取る（直近の1時間ごとの数を見るため）
+- 失敗した回も数える（同じ失敗で何度も呼ばない。Search Console・Bing は翌日、Cloudflare は10分後にやり直す）
 - 新しく紐づけたサイト・紐づけ先を変えたサイトは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）
-- 取るのは、ログインした人の顧客のサイトだけ。顧客ごとに、動かす取り込みは1つまで
+- 取るのは、ログインした人の顧客のサイトだけ。顧客・ソースごとに、動かす取り込みは1つまで（ソースどうしは待たない。
+  Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）
+- 様子（GET /api/sync）は、取り込み中のソースを返す。画面は、自分の数字のソースだけを見る（SEO は Search Console・Bing、
+  アクセスは Cloudflare。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
 """
 
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import date, datetime, time
-from zoneinfo import ZoneInfo
+from datetime import datetime, time, timedelta
 
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel
-from sqlalchemy import exists, select
+from sqlalchemy import case, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glance.auth.deps import CurrentUser, Db
-from glance.db.models import Connection, Site, SyncRun
+from glance.db.models import Connection, Site, Source, SyncRun
+from glance.jst import JST
 from glance.sync.common import Outcome
 from glance.sync.runner import Syncer
-from glance.sync.sitemap import FakeSitemapFetcher, HttpSitemapFetcher
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
 
-JST = ZoneInfo("Asia/Tokyo")
-SOURCES = ("gsc", "bing")
+SOURCES: tuple[Source, ...] = ("gsc", "bing", "cloudflare")
+CLOUDFLARE_INTERVAL = timedelta(minutes=10)  # Cloudflare を取り直すまでの間
 
 
 class SyncStatus(BaseModel):
-    running: bool  # この顧客の取り込みが動いているか
+    running: list[Source]  # この顧客の、取り込みが動いているソース（SOURCES の順）
 
 
-async def pending_sites(db: AsyncSession, tenant_id: int, today: date) -> dict[str, list[int]]:
-    """今日まだ取っていない紐づけ（ソースごとのサイト ID）。取得ログの紐づけ先（target）が今と同じものだけを数える。"""
-    since = datetime.combine(today, time(), JST)
-    synced_today = exists().where(
+async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict[str, list[int]]:
+    """まだ取っていない紐づけ（ソースごとのサイト ID）。取得ログの紐づけ先（target）が今と同じものだけを数える。
+    Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログがあれば取り終えたとみる。"""
+    today = datetime.combine(now.astimezone(JST).date(), time(), JST)
+    since = case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=today)
+    synced_recently = exists().where(
         SyncRun.site_id == Connection.site_id,
         SyncRun.source == Connection.source,
         SyncRun.target == Connection.target,
@@ -47,7 +53,7 @@ async def pending_sites(db: AsyncSession, tenant_id: int, today: date) -> dict[s
     rows = await db.execute(
         select(Connection.source, Connection.site_id)
         .join(Site, Site.id == Connection.site_id)
-        .where(Site.tenant_id == tenant_id, Connection.source.in_(SOURCES), Connection.target.is_not(None), ~synced_today)
+        .where(Site.tenant_id == tenant_id, Connection.source.in_(SOURCES), Connection.target.is_not(None), ~synced_recently)
         .order_by(Connection.source, Connection.site_id)
     )
     pending: dict[str, list[int]] = {}
@@ -57,35 +63,34 @@ async def pending_sites(db: AsyncSession, tenant_id: int, today: date) -> dict[s
 
 
 class AutoSync:
-    """顧客ごとに、裏で動いている取り込みを持つ。API の中（1つのプロセス）だけで数える。"""
+    """顧客・ソースごとに、裏で動いている取り込みを持つ。API の中（1つのプロセス）だけで数える。"""
 
-    def __init__(self, make_syncer: Callable[[date], Syncer]) -> None:
+    def __init__(self, make_syncer: Callable[[datetime], Syncer]) -> None:
         self._make_syncer = make_syncer
-        self._tasks: dict[int, asyncio.Task[None]] = {}
-        self._lock = asyncio.Lock()  # 同時に頼まれても、同じ顧客の取り込みを重ねて始めない
+        self._tasks: dict[tuple[int, Source], asyncio.Task[None]] = {}
+        self._lock = asyncio.Lock()  # 同時に頼まれても、同じ顧客・ソースの取り込みを重ねて始めない
 
-    def running(self, tenant_id: int) -> bool:
-        task = self._tasks.get(tenant_id)
-        return task is not None and not task.done()
+    def running(self, tenant_id: int) -> list[Source]:
+        return [s for s in SOURCES if (task := self._tasks.get((tenant_id, s))) is not None and not task.done()]
 
-    async def start(self, db: AsyncSession, tenant_id: int) -> bool:
-        """今日まだの紐づけがあれば、裏で取り込みを始める。取り込みが動いているか（今始めたものを含む）を返す。"""
+    async def start(self, db: AsyncSession, tenant_id: int) -> list[Source]:
+        """まだの紐づけがあれば、ソースごとに裏で取り込みを始める（動いているソースは重ねて始めない）。
+        取り込みが動いているソース（今始めたものを含む）を返す。"""
         async with self._lock:
-            if self.running(tenant_id):
-                return True
-            today = datetime.now(JST).date()
-            pending = await pending_sites(db, tenant_id, today)
-            if not pending:
-                return False
-            self._tasks[tenant_id] = asyncio.create_task(self._run(self._make_syncer(today), pending, tenant_id))
-            return True
+            busy = set(self.running(tenant_id))
+            now = datetime.now(JST)
+            for source, site_ids in (await pending_sites(db, tenant_id, now)).items():
+                # サイト ID は空にしない（Syncer は空だと全サイトを取るため）
+                if source not in busy and site_ids:
+                    task = asyncio.create_task(self._run(self._make_syncer(now), source, site_ids, tenant_id))
+                    self._tasks[(tenant_id, source)] = task
+            return self.running(tenant_id)
 
-    async def _run(self, syncer: Syncer, pending: dict[str, list[int]], tenant_id: int) -> None:
+    async def _run(self, syncer: Syncer, source: Source, site_ids: list[int], tenant_id: int) -> None:
         try:
-            # サイト ID は空にしない（Syncer は空だと全サイトを取るため）
-            await asyncio.gather(*(syncer.run({source}, site_ids) for source, site_ids in pending.items() if site_ids))
+            await syncer.run({source}, site_ids)
         except Exception:
-            log.exception("画面を開いたときの取り込みが途中で止まった（顧客 %s）", tenant_id)
+            log.exception("画面を開いたときの取り込みが途中で止まった（顧客 %s、%s）", tenant_id, source)
 
     async def wait(self) -> None:
         """動いている取り込みが終わるのを待つ（テスト用）。"""
@@ -106,17 +111,16 @@ def _report(outcome: Outcome) -> None:
 
 def create_auto_sync(app: FastAPI) -> AutoSync:
     settings = app.state.settings
-    # サイトマップは、フェイクモードではダミー（取り込みのコマンドと同じ）
-    sitemap_fetcher = FakeSitemapFetcher() if settings.fake_google else HttpSitemapFetcher()
 
-    def make_syncer(today: date) -> Syncer:
+    def make_syncer(now: datetime) -> Syncer:
         return Syncer(
             app.state.sessionmaker,
             app.state.google_factory,
             app.state.bing_client,
+            app.state.cloudflare_client,
             app.state.cipher,
-            today,
-            sitemap_fetcher=sitemap_fetcher,
+            now,
+            sitemap_fetcher=app.state.sitemap_fetcher,
             allowed_emails=settings.allowed_email_list,
             report=_report,
         )

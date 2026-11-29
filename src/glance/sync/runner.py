@@ -1,23 +1,26 @@
-"""Search Console・Bing の取り込み（data_sources.md §1・§3・§4・§6、database_design.md §4・§5）。
+"""Search Console・Bing・Cloudflare の取り込み（data_sources.md §1・§3・§4・§6・§8、database_design.md §4・§5・§10）。
 
 ふだんは、ログイン中に画面を開いたときに API が裏で動かす（glance/sync/auto.py）。手で動かすときは
 python -m glance.sync（glance/sync/__main__.py）。紐づけたサイトだけを取る。
-取り方は、Search Console が glance/sync/gsc.py、Bing が glance/sync/bing.py。
+取り方は、Search Console が glance/sync/gsc.py、Bing が glance/sync/bing.py、Cloudflare が glance/sync/cloudflare.py。
 取得ごとに取得ログ（sync_runs）を残す（glance/sync/common.py）。
 """
 
 import asyncio
 from collections.abc import Callable
-from datetime import date
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from glance.auth.crypto import TokenCipher
 from glance.bing.client import BingClient
-from glance.db.models import Connection, Site
+from glance.cloudflare.client import CloudflareClient
+from glance.db.models import Connection, Site, Source
 from glance.google.factory import GoogleFactory
+from glance.jst import JST
 from glance.sync.bing import BingSync
+from glance.sync.cloudflare import CloudflareSync
 from glance.sync.common import Outcome, SyncLog, error_text
 from glance.sync.gsc import GscSync
 from glance.sync.sitemap import SitemapFetcher
@@ -29,24 +32,28 @@ class Syncer:
         sessionmaker: async_sessionmaker[AsyncSession],
         google_factory: GoogleFactory,
         bing_client: BingClient,
+        cloudflare_client: CloudflareClient,
         cipher: TokenCipher | None,
-        today: date,
+        now: datetime,
         *,
         sitemap_fetcher: SitemapFetcher,
         allowed_emails: list[str],
         gsc_months: int | None = None,
         report: Callable[[Outcome], None] = lambda _o: None,
     ) -> None:
+        """now は取り込みの「今」。Search Console・Bing は今日（日本時間）、Cloudflare は今の時までを取る。"""
         self._sessions = sessionmaker
         self._report = report
         log = SyncLog(sessionmaker, report)
-        self._sources = {
+        today = now.astimezone(JST).date()
+        self._sources: dict[Source, GscSync | BingSync | CloudflareSync] = {
             # gsc_months: Search Console の過去分を、その月数前の月初から取る（コマンドの --months。gsc.py）
             "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, gsc_months),
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
+            "cloudflare": CloudflareSync(sessionmaker, log, cloudflare_client, cipher, now),
         }
 
-    async def run(self, sources: set[str], site_ids: list[int] | None = None) -> list[Outcome]:
+    async def run(self, sources: set[Source], site_ids: list[int] | None = None) -> list[Outcome]:
         """紐づけた（接続設定の行がある）サイト・ソースを取る。1つが落ちても、ほかは続ける。"""
         async with self._sessions() as db:
             query = (

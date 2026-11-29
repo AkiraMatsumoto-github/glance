@@ -2,6 +2,7 @@
 
 from httpx import AsyncClient
 
+from glance.access.bots import BotMatcher, bots_from_radar
 from tests.conftest import db_query
 
 SITES = ["デモサイト A", "デモサイト B", "デモサイト C", "デモサイト D", "デモサイト E"]
@@ -25,7 +26,8 @@ async def test_demo_overview_needs_no_login_and_touches_no_data(client: AsyncCli
 
 async def test_demo_periods(client: AsyncClient) -> None:
     week = (await client.get("/api/demo/access?period=last_7_days&compare=none")).json()
-    assert week["bucket"] == "hour" and len(week["sites"][0]["series"]) == 168
+    # 直近7日・30日は1日ごと（1時間ごとは直近24時間だけ）
+    assert week["bucket"] == "day" and len(week["sites"][0]["series"]) == 7
     assert week["compare"] is None and week["sites"][0]["compare_series"] is None
     month = (await client.get("/api/demo/access?period=last_30_days")).json()
     assert month["bucket"] == "day" and len(month["sites"][0]["series"]) == len(month["sites"][0]["compare_series"]) == 30
@@ -35,15 +37,16 @@ async def test_demo_periods(client: AsyncClient) -> None:
 
 async def test_demo_site_tables(client: AsyncClient) -> None:
     body = (await client.get("/api/demo/access/sites/1")).json()
-    # 同じ名前でも、Cloudflare の確認の有無で別の行（偽物と見分けるため）
+    assert set(body) == {"agents", "pages"}
+    # 同じ UA でも、ボット判定の有無で別の行（偽物と見分けるため）
     assert {a["verified"] for a in body["agents"] if a["name"] == "Googlebot/2.1"} == {"Search Engine Crawler", None}
     gpt = next(a for a in body["agents"] if a["name"] == "GPTBot/1.3")
     assert gpt["blocked"] == gpt["status_403"] == gpt["requests"] > 0
-    scanner = next(i for i in body["ips"] if i["agent"] == "python-requests/2.32.3")
+    scanner = next(a for a in body["agents"] if a["name"] == "python-requests/2.32.3")
     assert scanner["compare_requests"] == 0 and scanner["status_404"] == scanner["requests"]
     probe = next(p for p in body["pages"] if p["path"] == "/wp-login.php")
     assert probe["status_404"] == probe["requests"] > 0
-    assert [i["requests"] for i in body["ips"]] == sorted((i["requests"] for i in body["ips"]), reverse=True)
+    assert [a["requests"] for a in body["agents"]] == sorted((a["requests"] for a in body["agents"]), reverse=True)
     assert (await client.get("/api/demo/access/sites/99")).status_code == 404
 
 
@@ -53,28 +56,28 @@ async def item(client: AsyncClient, kind: str, value: str, site: int = 1) -> dic
     return response.json()
 
 
-async def test_demo_item(client: AsyncClient) -> None:
-    # チャレンジの後にふつうに見た IP と、チャレンジで諦めた IP は、時刻順のまとめで見分けられる
-    passed = await item(client, "ip", "192.0.2.45")
-    assert [(r["status"], r["action"]) for r in passed["runs"]] == [(403, "challenge"), (200, None)]
-    gave_up = await item(client, "ip", "2001:db8:5::3a")
-    assert [(r["status"], r["action"]) for r in gave_up["runs"]] == [(403, "challenge")]
-    # 名前の行は、その名前で来た IP を返す
+async def test_demo_agent_item(client: AsyncClient) -> None:
+    # UA の中身は、返したステータスの内訳を出す。チャレンジで諦めた送り元（UA なし）は、チャレンジだけ
+    gave_up = await item(client, "agent", "no-ua")
+    assert [(s["status"], s["action"]) for s in gave_up["statuses"]] == [(403, "challenge")]
+    # Googlebot と名乗る偽物（ボット判定なし）は、本物のページと、無いページ（404）に来ている
     fake = await item(client, "agent", "googlebot-unverified")
-    assert fake["verified"] is None and [i["ip"] for i in fake["ips"]] == ["198.51.100.7"]
+    assert fake["verified"] is None
+    assert {(p["path"], p["status"]) for p in fake["pages"]} >= {("/glossary/wms", 200), ("/wp-login.php", 404)}
+    assert {(s["status"], s["action"]) for s in fake["statuses"]} == {(200, None), (404, None)}
     # 表の数と、行を押したときの数はそろう
     table = (await client.get("/api/demo/access/sites/1")).json()
-    row = next(i for i in table["ips"] if i["ip"] == "192.0.2.45")
-    assert (passed["totals"]["requests"], passed["compare_requests"]) == (row["requests"], row["compare_requests"])
-    assert len(passed["series"]) == 24
+    row = next(a for a in table["agents"] if a["key"] == "googlebot-unverified")
+    assert (fake["totals"]["requests"], fake["compare_requests"]) == (row["requests"], row["compare_requests"])
+    assert sum(s["count"] for s in fake["statuses"]) == fake["totals"]["requests"]
+    assert len(fake["series"]) == 24 and set(fake) >= {"statuses", "pages", "agents"}
 
 
 async def test_demo_page_item(client: AsyncClient) -> None:
     table = (await client.get("/api/demo/access/sites/1")).json()
-    # 無いページを探るアクセス: 返したのは 404 だけで、探り回った IP が出る
+    # 無いページを探るアクセス: 返したのは 404 だけで、探り回った UA が出る
     probe = await item(client, "page", "/wp-login.php")
     assert [(s["status"], s["action"]) for s in probe["statuses"]] == [(404, None)]
-    assert "203.0.113.24" in [i["ip"] for i in probe["ips"]]
     # 来た UA は、行の印でその UA の中身を開ける
     key = next(a["key"] for a in probe["agents"] if a["name"] == "python-requests/2.32.3")
     assert (await item(client, "agent", key))["title"] == "python-requests/2.32.3"
@@ -83,26 +86,24 @@ async def test_demo_page_item(client: AsyncClient) -> None:
     # 本物のページ: ふつうに返した分、GPTBot をブロックした分、チャレンジを出した分
     top = await item(client, "page", "/")
     assert {(s["status"], s["action"]) for s in top["statuses"]} == {(200, None), (403, "block"), (403, "challenge")}
-    assert top["pages"] == [] and top["runs"] == []
+    assert top["pages"] == []
     assert (await client.get("/api/demo/access/sites/1/item", params={"kind": "page", "value": "/nothing"})).status_code == 404
 
 
 async def test_demo_item_not_found(client: AsyncClient) -> None:
     url = "/api/demo/access/sites/1/item"
-    assert (await client.get(url, params={"kind": "ip", "value": "203.0.113.250"})).status_code == 404
+    # 押せる行は UA とページだけ
+    assert (await client.get(url, params={"kind": "other", "value": "x"})).status_code == 422
     # 探り回る curl は、デモサイト B にだけ来る
     assert (await client.get(url, params={"kind": "agent", "value": "curl"})).status_code == 404
     assert (await client.get("/api/demo/access/sites/2/item", params={"kind": "agent", "value": "curl"})).status_code == 200
-    assert (await client.get(url, params={"kind": "query", "value": "/"})).status_code == 422
-    assert (await client.get(url, params={"kind": "ip", "value": ""})).status_code == 422
+    assert (await client.get(url, params={"kind": "agent", "value": ""})).status_code == 422
 
 
 # ── クローラー（Cloudflare Radar のボットの一覧で、UA を運営会社にまとめる。glance/access/bots.py）
 
 
 def test_bot_matcher_uses_the_longest_pattern() -> None:
-    from glance.access.bots import BotMatcher, bots_from_radar
-
     matcher = BotMatcher(bots_from_radar([
         {"slug": "google", "name": "GoogleBot", "operator": "Google", "categories": [], "userAgentPatterns": ["Googlebot/"]},
         {"slug": "images", "name": "Google Images", "operator": "Google", "categories": [], "userAgentPatterns": ["Googlebot-Image"]},
@@ -131,14 +132,11 @@ async def test_demo_crawlers_by_operator_and_site(client: AsyncClient) -> None:
     assert google["bots"][0] == "GoogleBot"
     assert crawlers["OpenAI"]["totals"]["blocked"] > 0
     # Radar の一覧に無いが、ボット判定のあるもの（PerplexityBot）は、最後の「一覧に無いボット」
-    assert body["crawlers"][-1]["key"] == "other" and body["crawlers"][-1]["operator"] is None
+    assert body["crawlers"][-1]["key"] == "other" and body["crawlers"][-1]["title"] == "一覧に無いボット"
+    assert crawlers["Google"]["title"] == "Google"
     assert "PerplexityBot/1.0" in body["crawlers"][-1]["bots"]
     # 人のブラウザと道具（判定も一覧も無いもの）は入れない
     assert not any("Chrome" in b or "python" in b for c in body["crawlers"] for b in c["bots"])
-    # UA の行にも、合ったボットと運営会社が入る
-    site = (await client.get("/api/demo/access/sites/1")).json()
-    row = next(a for a in site["agents"] if a["key"] == "googlebot-unverified")
-    assert (row["bot"], row["operator"], row["verified"]) == ("GoogleBot", "Google", None)
     # 比べる期間の数は、指標ごとに返す（指標を切り替えても「前と比べて」を出すため）
     assert google["compare_totals"]["unverified_requests"] < google["totals"]["unverified_requests"]
     item = (await client.get("/api/demo/access/crawlers/item", params={"key": "Google"})).json()
@@ -161,5 +159,5 @@ async def test_demo_crawler_item(client: AsyncClient) -> None:
     assert (403, "block") in {(s["status"], s["action"]) for s in item["statuses"]}
     assert item["agents"][0]["name"] == "GPTBot/1.3"
     other = (await client.get("/api/demo/access/crawlers/item", params={"key": "other"})).json()
-    assert other["title"] == "一覧に無いボット" and other["operator"] is None
+    assert other["title"] == "一覧に無いボット"
     assert (await client.get("/api/demo/access/crawlers/item", params={"key": "Nobody"})).status_code == 404

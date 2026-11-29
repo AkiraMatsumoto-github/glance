@@ -1,9 +1,10 @@
-"""サイトと Search Console・Bing の紐づけの API（technical_design.md §6.4、screen_design.md §4）。
+"""サイトと Search Console・Bing・Cloudflare の紐づけの API（technical_design.md §6.4、screen_design.md §4）。
 
-紐づけは接続設定（connections）の行で持つ。行があれば紐づけていて、target が紐づけ先（サイトの URL）。
-どの認証で呼ぶか（Google は利用者、Bing はキー）も同じ行に持つ。
+紐づけは接続設定（connections）の行で持つ。行があれば紐づけていて、target が紐づけ先（サイトの URL・ドメイン）。
+どの認証で呼ぶか（Google は利用者、Bing はキー、Cloudflare はトークン）も同じ行に持つ。
 紐づけを外しても取り込んだ数字は残す。紐づけ先を別のサイトに変えたら、前のサイトの数字を消して取り直す。
-Search Console のサイトの選び方は glance/sites/gsc.py、Bing のキーの API は glance/bing/routes.py。
+Search Console のサイトの選び方は glance/sites/gsc.py。Bing のキーと Cloudflare のトークンの API と、紐づけに使う
+キー・トークンの確かめは glance/keys.py（ソースごとの部分は glance/bing/routes.py・glance/cloudflare/routes.py）。
 """
 
 from fastapi import APIRouter, Request, Response
@@ -11,39 +12,66 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from glance.auth.deps import CurrentUser, Db
-from glance.bing.routes import bing_sites, key_cipher, tenant_key
+from glance.bing.routes import BING_KEYS
+from glance.cloudflare.routes import CLOUDFLARE_TOKENS
 from glance.db.models import (
     BingCrawlDaily,
     BingPageWeekly,
     BingSiteDaily,
+    CfAgentStat,
+    CfCrossStat,
+    CfPageStat,
+    CfSiteStat,
     Connection,
     GscPage,
     GscQueryPage,
     GscSite,
     SitemapUrl,
+    Source,
     SyncRun,
 )
-from glance.errors import AppError
 from glance.google.access import google_client
+from glance.ids import IdField, IdPath
+from glance.keys import link_key_id
 from glance.sites.common import tenant_site
 from glance.sites.gsc import ensure_gsc_site, gsc_sites, suggested_gsc_site
 
 router = APIRouter(prefix="/api")
 
+DataModel = (
+    type[GscSite] | type[GscPage] | type[GscQueryPage] | type[SitemapUrl] | type[BingSiteDaily] | type[BingPageWeekly]
+    | type[BingCrawlDaily] | type[CfSiteStat] | type[CfAgentStat] | type[CfPageStat] | type[CfCrossStat]
+)
 # 紐づけ先を変えたときに消す、取り込んだ数字（ソースごと）。サイトマップは Search Console のプロパティから読む
-DATA_TABLES = {
+DATA_TABLES: dict[Source, list[DataModel]] = {
     "gsc": [GscSite, GscPage, GscQueryPage, SitemapUrl],
     "bing": [BingSiteDaily, BingPageWeekly, BingCrawlDaily],
+    "cloudflare": [CfSiteStat, CfAgentStat, CfPageStat, CfCrossStat],
 }
 
 
-async def set_link(db: Db, site_id: int, source: str, target: str | None, **auth: object) -> None:
-    """紐づける（target と認証を書く）か、外す（target が None なら行を消す）。
+async def set_link(
+    db: Db,
+    site_id: int,
+    source: Source,
+    target: str | None,
+    *,
+    auth_method: str,
+    user_id: int | None,
+    bing_key_id: int | None,
+    cloudflare_token_id: int | None,
+) -> None:
+    """紐づける（target と、どの認証で呼ぶかを書く）か、外す（target が None なら行を消す）。
+    認証は、Google は利用者（user_id）、Bing はキー、Cloudflare はトークン。使わないものは None を渡す。
 
     前に取り込んだ先と違う先に紐づけるときは、前の先の数字と取得ログを消す（次の取り込みで、新しい先の過去分から取る）。
     外すだけなら数字は残す。同じ先に紐づけ直したら、続きから取る。
     """
-    connection = await db.scalar(select(Connection).where(Connection.site_id == site_id, Connection.source == source))
+    # 紐づけの行を押さえてから前の数を消す。動いている取り込み（Cloudflare）は、書く前に同じ行を押さえて紐づけ先を確かめるので、
+    # 付け替えと重なっても、前の先の数が新しい先の数として残らない（glance/sync/cloudflare.py。2026-11-29 レビューの対応）
+    connection = await db.scalar(
+        select(Connection).where(Connection.site_id == site_id, Connection.source == source).with_for_update()
+    )
     if target is None:
         if connection is not None:
             await db.delete(connection)
@@ -56,14 +84,16 @@ async def set_link(db: Db, site_id: int, source: str, target: str | None, **auth
     )
     if fetched is not None and fetched != target:
         for model in DATA_TABLES[source]:
-            await db.execute(delete(model).where(model.site_id == site_id))  # type: ignore[attr-defined]
+            await db.execute(delete(model).where(model.site_id == site_id))
         await db.execute(delete(SyncRun).where(SyncRun.site_id == site_id, SyncRun.source == source))
     if connection is None:
         connection = Connection(site_id=site_id, source=source)
         db.add(connection)
     connection.target = target
-    for name, value in auth.items():
-        setattr(connection, name, value)
+    connection.auth_method = auth_method
+    connection.user_id = user_id
+    connection.bing_key_id = bing_key_id
+    connection.cloudflare_token_id = cloudflare_token_id
 
 
 # --- Search Console ---------------------------------------------------------------------
@@ -84,7 +114,7 @@ async def _target(db: Db, site_id: int, source: str) -> str | None:
 
 
 @router.get("/sites/{site_id}/gsc")
-async def gsc_choice(site_id: int, request: Request, db: Db, user: CurrentUser) -> GscChoiceOut:
+async def gsc_choice(site_id: IdPath, request: Request, db: Db, user: CurrentUser) -> GscChoiceOut:
     site = await tenant_site(db, user.tenant_id, site_id)
     client = google_client(request, user)
     candidates = await gsc_sites(client)
@@ -93,12 +123,14 @@ async def gsc_choice(site_id: int, request: Request, db: Db, user: CurrentUser) 
 
 
 @router.put("/sites/{site_id}/gsc", status_code=204)
-async def link_gsc(site_id: int, body: GscLinkIn, request: Request, db: Db, user: CurrentUser) -> Response:
+async def link_gsc(site_id: IdPath, body: GscLinkIn, request: Request, db: Db, user: CurrentUser) -> Response:
     site = await tenant_site(db, user.tenant_id, site_id)
     if body.site_url is not None:
         await ensure_gsc_site(google_client(request, user), body.site_url)
     # 保存した利用者の更新トークンで取り込む
-    await set_link(db, site.id, "gsc", body.site_url, auth_method="google", user_id=user.id, bing_key_id=None)
+    await set_link(
+        db, site.id, "gsc", body.site_url, auth_method="google", user_id=user.id, bing_key_id=None, cloudflare_token_id=None
+    )
     await db.commit()
     return Response(status_code=204)
 
@@ -107,21 +139,39 @@ async def link_gsc(site_id: int, body: GscLinkIn, request: Request, db: Db, user
 
 
 class BingLinkIn(BaseModel):
-    key_id: int | None = None
+    key_id: IdField | None = None
     site_url: str | None  # None で紐づけを外す
 
 
 @router.put("/sites/{site_id}/bing", status_code=204)
-async def link_bing(site_id: int, body: BingLinkIn, request: Request, db: Db, user: CurrentUser) -> Response:
+async def link_bing(site_id: IdPath, body: BingLinkIn, request: Request, db: Db, user: CurrentUser) -> Response:
     site = await tenant_site(db, user.tenant_id, site_id)
     key_id = None
     if body.site_url is not None:
-        if body.key_id is None:
-            raise AppError(400, "key_required", "Bing のキーを選んでください")
-        key = await tenant_key(db, user.tenant_id, body.key_id)
-        if body.site_url not in await bing_sites(request, key_cipher(request).decrypt(key.key_encrypted)):
-            raise AppError(400, "unknown_bing_site", "このキーで見られない Bing のサイトです")
-        key_id = key.id
-    await set_link(db, site.id, "bing", body.site_url, auth_method="api_key", user_id=None, bing_key_id=key_id)
+        key_id = await link_key_id(db, request, BING_KEYS, user.tenant_id, body.key_id, body.site_url)
+    await set_link(
+        db, site.id, "bing", body.site_url, auth_method="api_key", user_id=None, bing_key_id=key_id, cloudflare_token_id=None
+    )
+    await db.commit()
+    return Response(status_code=204)
+
+
+# --- Cloudflare --------------------------------------------------------------------------
+
+
+class CloudflareLinkIn(BaseModel):
+    token_id: IdField | None = None
+    zone: str | None  # ドメイン（ゾーンの名前）。None で紐づけを外す
+
+
+@router.put("/sites/{site_id}/cloudflare", status_code=204)
+async def link_cloudflare(site_id: IdPath, body: CloudflareLinkIn, request: Request, db: Db, user: CurrentUser) -> Response:
+    site = await tenant_site(db, user.tenant_id, site_id)
+    token_id = None
+    if body.zone is not None:
+        token_id = await link_key_id(db, request, CLOUDFLARE_TOKENS, user.tenant_id, body.token_id, body.zone)
+    await set_link(
+        db, site.id, "cloudflare", body.zone, auth_method="api_key", user_id=None, bing_key_id=None, cloudflare_token_id=token_id
+    )
     await db.commit()
     return Response(status_code=204)

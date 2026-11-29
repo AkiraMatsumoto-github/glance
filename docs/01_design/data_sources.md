@@ -114,27 +114,38 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
 
 ## 8. Cloudflare（アクセスの画面。2026-11-29 に確かめた）
 
-アクセスの画面（[screen_design.md](screen_design.md) §9）の取り元。いまはデモだけで、本物はまだ作っていない。
-貯めるか、画面を開いたときにその場で聞くかは、本物を作るときに決める。5サイトの Cloudflare は無料プラン（2026-11-29 利用者に確認）。
+アクセスの画面（[screen_design.md](screen_design.md) §9）の取り元。取り込みは `glance/sync/cloudflare.py`、貯める表は [database_design.md](database_design.md) §10。
+数字は Glance に貯める（IP は取らない。2026-11-29 利用者の決定）。5サイトの Cloudflare は無料プラン（2026-11-29 利用者に確認）。
 
-- **API**: GraphQL Analytics API の `httpRequestsAdaptiveGroups`（アカウント単位の `viewer.accounts(filter: {accountTag})`。ゾーンは `zoneTag` で絞る）。鍵は「Account Analytics の読み取り」だけを許した API トークン。サイトごとに Cloudflare のアカウントが分かれているので、Bing のキーと同じく、トークンを入れてゾーンを選ぶ形にする。
+- **API**: GraphQL Analytics API の `httpRequestsAdaptiveGroups`（アカウント単位の `viewer.accounts(filter: {accountTag})`。ゾーンは `zoneTag` で絞る）。鍵は API トークンで、権限は「Account Analytics の読み取り」（数字）・「Zone の読み取り」（ドメインの一覧）・「User Details の読み取り」（ボットの一覧。下）の3つ。サイトごとに Cloudflare のアカウントが分かれているので、Bing のキーと同じく、トークンを入れてゾーンを選ぶ形にする。
 - **Free プランで取れる項目**（LeadHub の Cloudflare（無料プラン）で、設定の問い合わせ（`settings` の `availableFields`）と、実際の値で確かめた）
-  - IP（`clientIP`）、国（`clientCountryName`）
+  - IP（`clientIP`）、国（`clientCountryName`）。**Glance では IP は取らない**（下）
   - UA（`userAgent`。`userAgentBrowser`・`userAgentOS` もある）
   - Cloudflare が本物と確かめたボットの種類（`verifiedBotCategory`。Search Engine Crawler・AI Crawler・AI Search・Page Preview など。名乗りだけの偽物は空）。画面では「ボット判定」と呼ぶ
   - ページ（`clientRequestPath`）、返したステータス（`edgeResponseStatus`）
   - Cloudflare がしたこと（`securityAction`。block・managed_challenge など）と、どの機能か（`securitySource`。自分で作ったルール・Bot Fight Mode など）
   - 時刻（1分・5分・15分・1時間・日）、端末の種類、4xx・5xx の割合
 - **取れないもの**（無料プラン）
-  - 送り元の会社（ASN。`clientAsn`・`clientASNDescription`）。画面からは IP を外のサイトで調べる
+  - 送り元の会社（ASN。`clientAsn`・`clientASNDescription`）
   - ボットの点数（Enterprise ＋ Bot Management だけ。点数の分布の画面も Business から）
   - セキュリティのイベント（`firewallEventsAdaptiveGroups`。無効）。そのため、**チャレンジは「出した」数しか取れず、通ったかどうかは取れない**（通った記録はセキュリティのイベントにしか無い）。LeadHub の直近7日でも、`securityAction` は block と managed_challenge だけだった
 - **さかのぼれる長さ**: 32日（1回に聞ける幅も32日）。
 - **回数は抜き取りからの推計**。LeadHub では、日ごとの集計（`httpRequestsOverviewAdaptiveGroups`）より約1.4倍大きく出た。正確な件数ではなく、多い・少ないの比べ方に使う。
 - **上限**: 5分で300回（利用者ごと）。
-- **IP は個人に結びつきうる情報**。Glance に貯めるなら、プライバシーポリシーに書き足す。
+- **IP は取らない**（2026-11-29 利用者の決定）。IP は個人に結びつきうる情報で、見たいのはクローラーと UA のため。IP を取らないので、数字は全部 Glance に貯める（30日の前の期間との比較や、32日より前の推移を見るため）。
 - **ボットの名前と運営会社**（2026-11-29 に確かめた）: アクセスの数字の API には、ボットの名前・運営会社の項目が無い（分類の `verifiedBotCategory` と UA だけ）。Cloudflare の AI Crawl Control も、無料プランでは UA の文字列でクローラーを見分けている。Glance は、Cloudflare Radar のボットの一覧（BotBase）で UA から引く。
   - `GET /radar/bots`（1回500件まで。`offset` で続きを取る）。権限は「User Details の読み取り」。全1,612件（2026-11-29）。1件ごとに、名前（`name`）・運営会社（`operator`）・分類（`categories`）・UA の型（`userAgentPatterns`）。
   - UA の型があるのは854件。型は UA に含まれる文字（`Googlebot/`・`GPTBot`・`bingbot/` など）で、版の番号などは `[CHROME_VERSION]` のような印になっている。
   - 一覧に無いボットもある（PerplexityBot は無い。Slackbot は型が「Slackbot 1.0」なので、`Slackbot-LinkExpanding` には合わない）。画面では「一覧に無いボット」にまとめる。
-  - 本物を作るときは、一覧を1日1回取って置く（毎回は取らない）。
+  - 一覧は1日1回取り直して `radar_bots` に置く（全部入れ替える。毎回は取らない）。照合は、いちばん長い型を使う（`glance/access/bots.py`）。
+- **取り込み**（2026-11-29 利用者の決定。`glance/sync/cloudflare.py`）
+  - いつ: ログイン中に画面を開いたとき、前に取ってから10分たっていれば（[technical_design.md](technical_design.md) §6.5）。失敗した回も数える（10分後にやり直す）。
+  - 1日ごと（ずっと持つ）と1時間ごと（直近48時間だけ持つ）は、同じ決まりで取る: 取ってある最後の区切りの1つ前から今の区切りまで（初めは32日・48時間）を聞き、聞いた区切りの行を入れ替える。1つ前も取り直すのは、数が遅れて届くことがあるため（今の区切りは途中の数）。途中で失敗したらそこで止め、次回、取ってある最後の区切りから続ける。1時間ごとは、48時間より古い時の行を消す。
+  - 1日ごと: 日本時間の1日（0時〜24時）を1回ずつ聞く（Cloudflare の日付は UTC の日なので、日本時間の1日は時刻で聞く）。ページ・UA×ページは、日ごとに多い順の上位1,000件を持つ（ずっと持つので数を抑える）。
+  - 1時間ごと: 足りない時間を24時間ずつまとめて聞き、1回に返る上限（10,000件）まで持つ（2026-11-29 利用者の決定。初めは毎回48時間を2回で聞いて上位1,000件だけを持っていたので、24時間の画面のページの表が大きく欠けた）。ふだんは前の時と今の時の2時間を1回で聞くので、ほぼ全部が入る。上限まで返ったときは、取得ログの `note` に「件数の上限に達した」と残す（初めて紐づけた48時間は、欠けることがある）。
+  - 呼び出しの回数: 初めて紐づけたときは1サイト34回（1日ごと32回＋1時間ごと2回）。ふだんは1サイト3回（昨日と今日、1時間ごと1回）。
+  - 1回の問い合わせで、別名を付けて5つを聞く: 合計（ステータス・対応ごと）、ボット判定のあるものの回数、UA ごと（ステータス・対応ごと。1万件まで。LeadHub では1日に約600件で全部入る）、ページごと（ステータス・対応ごと。多い順に、1日ごとは1,000件・1時間ごとは1万件）、UA×ページ（ステータスごと。同じ）。LeadHub の1日で、ページの上位1,000件は全体の82%、UA×ページは86%だった。
+  - 対応のまとめ: `block` はブロック、チャレンジ（`managed_challenge` など。通った・飛ばした `*_solved`・`*_bypassed`・`*_skipped`・`*_passed` を除く）はチャレンジ、ほかはなし。
+  - 上限に当たったら、15秒・30秒・60秒…と待ってやり直す（5回まで）。同時に Cloudflare を呼ぶのは4つまで（サイトをまたいで）。
+  - 取得ログ（`sync_runs`）は、ソース `cloudflare`、表 `cf_day`・`cf_hour`・`radar_bots`。
+  - 手で取るときは `python -m glance.sync --source cloudflare`。

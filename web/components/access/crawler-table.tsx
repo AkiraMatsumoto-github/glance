@@ -2,35 +2,24 @@
 
 import { useState } from "react";
 
-import { OPEN_ROW, OpenButton } from "@/components/access/access-tables";
-import { ACTIONS } from "@/components/access/item-dialog";
+import { AgentCell, Count, DialogResult, OPEN_ROW, OpenButton, StatusTable, VerifiedCell } from "@/components/access/parts";
+import { Section } from "@/components/section";
 import { Segmented } from "@/components/segmented";
 import { Stat } from "@/components/selectable-card";
-import { COMPARE_OPACITY, type DateRow, DateLineChart, type Series } from "@/components/seo/date-line-chart";
+import { COMPARE_OPACITY, DateLineChart, siteRows, siteSeries } from "@/components/date-line-chart";
 import { SeriesLegend } from "@/components/series-legend";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatCountChange, verifiedLabel } from "@/lib/access-metrics";
-import {
-  TOTAL_COLOR,
-  TOTAL_KEY,
-  formatCompact,
-  formatDayTick,
-  formatDaySlot,
-  formatHourSlot,
-  formatHourTick,
-  formatNumber,
-} from "@/lib/format";
-import type { AccessCrawlers, CrawlerCounts, CrawlerItem, CrawlerRow } from "@/lib/types";
+import { bucketFormat, formatCountChange } from "@/lib/access-metrics";
+import { formatCompact, formatNumber } from "@/lib/format";
+import type { AccessCrawlers, CrawlerCounts, CrawlerItem } from "@/lib/types";
 import { useData } from "@/lib/use-data";
-import { cn } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // クローラー（docs/01_design/screen_design.md §9）。UA を Cloudflare Radar のボットの一覧で運営会社にまとめ、
 // 行は運営会社、列は各サイトと合計の表にする（2026-11-29 利用者の依頼。初めはサイトごとのカードだった）。
 // 行を押すと、そのクローラーの中身（サイトごとの時間ごとの推移・返したステータス・UA）を出す
-
-const NUM = "text-right tabular-nums";
 
 type CrawlerMetric = keyof CrawlerCounts;
 
@@ -40,15 +29,6 @@ const METRICS: { value: CrawlerMetric; label: string }[] = [
   { value: "blocked", label: "ブロック" },
   { value: "challenged", label: "チャレンジ" },
 ];
-
-export function crawlerTitle(row: Pick<CrawlerRow, "operator">): string {
-  return row.operator ?? "一覧に無いボット";
-}
-
-function Count({ value, className }: { value: number; className?: string }) {
-  // 0 は薄くし、数のあるところに目が行くようにする
-  return <TableCell className={cn(NUM, value === 0 && "text-ink-3", className)}>{formatNumber(value)}</TableCell>;
-}
 
 function SiteHead({ name, color }: { name: string; color: string | undefined }) {
   return (
@@ -74,13 +54,7 @@ export function CrawlerTable({
   // 選んだ指標の合計の多い順（同じなら API の並び）
   const rows = [...data.crawlers].sort((a, b) => b.totals[metric] - a.totals[metric]);
   return (
-    <section className="rounded-xl border bg-surface">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3">
-        <h2 className="text-base font-medium">クローラー</h2>
-        <div className="ml-auto max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
-          <Segmented label="指標" options={METRICS} value={metric} onChange={setMetric} />
-        </div>
-      </div>
+    <Section title="クローラー" controls={<Segmented label="指標" options={METRICS} value={metric} onChange={setMetric} />}>
       {rows.length === 0 ? (
         <p className="px-4 py-6 text-ink-3">この期間に来たクローラーはありません。</p>
       ) : (
@@ -104,7 +78,7 @@ export function CrawlerTable({
               <TableRow key={row.key} className={OPEN_ROW} onClick={() => onOpen(row.key)}>
                 <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
                 <TableCell title={row.bots.join("\n")}>
-                  <OpenButton>{crawlerTitle(row)}</OpenButton>
+                  <OpenButton>{row.title}</OpenButton>
                   <div className="truncate text-xs text-ink-3">{row.bots.join("、")}</div>
                 </TableCell>
                 {row.sites.map((s) => (
@@ -121,7 +95,7 @@ export function CrawlerTable({
           </TableBody>
         </Table>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -130,38 +104,21 @@ function SiteSeries({ item, colors }: { item: CrawlerItem; colors: Map<number, s
   const [overlay, setOverlay] = useState(false);
   const hasCompare = item.sites.some((s) => s.compare_series !== null);
   const showCompare = hasCompare && overlay;
-  const hourly = item.bucket === "hour";
-  const points = item.sites[0]?.series ?? [];
-  const rows: DateRow[] = points.map((p, i) => {
-    const row: DateRow = { date: p.time, compare_date: showCompare ? item.sites[0].compare_series?.[i]?.time : null };
-    let total = 0;
-    let totalBefore = 0;
-    for (const s of item.sites) {
-      row[`s${s.site_id}`] = s.series[i].requests;
-      total += s.series[i].requests;
-      const before = s.compare_series?.[i];
-      if (showCompare && before) {
-        row[`s${s.site_id}_cmp`] = before.requests;
-        totalBefore += before.requests;
-      }
-    }
-    row[TOTAL_KEY] = total;
-    if (showCompare) row[`${TOTAL_KEY}_cmp`] = totalBefore;
-    return row;
-  });
-  const series: Series[] = [
-    ...item.sites.map((s) => ({
-      key: `s${s.site_id}`,
-      name: s.name,
-      color: colors.get(s.site_id),
-      compareKey: showCompare ? `s${s.site_id}_cmp` : undefined,
-    })),
-    { key: TOTAL_KEY, name: "合計", color: TOTAL_COLOR, compareKey: showCompare ? `${TOTAL_KEY}_cmp` : undefined, total: true },
-  ];
+  const { tick, slot, unit } = bucketFormat(item.bucket);
+  const rows = siteRows(
+    item.sites,
+    (s) => s.series,
+    (s) => s.compare_series,
+    (p) => p.time,
+    (p) => p.requests,
+    (points) => points.reduce((n, p) => n + p.requests, 0),
+    showCompare,
+  );
+  const series = siteSeries(item.sites, colors, showCompare, true);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-medium">サイトごとの推移（{hourly ? "1時間ごと" : "1日ごと"}）</h3>
+        <h3 className="text-sm font-medium">サイトごとの推移（{unit}）</h3>
         {hasCompare && (
           <label className="ml-auto flex cursor-pointer items-center gap-2 text-sm text-ink-2">
             <Checkbox checked={overlay} onCheckedChange={setOverlay} />
@@ -183,9 +140,8 @@ function SiteSeries({ item, colors }: { item: CrawlerItem; colors: Map<number, s
         title="リクエスト"
         format={formatNumber}
         axisFormat={formatCompact}
-        tickFormat={hourly && rows.length <= 24 ? formatHourTick : formatDayTick}
-        headFormat={hourly ? formatHourSlot : formatDaySlot}
-        dots={rows.length <= 60}
+        tickFormat={tick}
+        headFormat={slot}
       />
     </div>
   );
@@ -206,24 +162,7 @@ function Content({ item, colors }: { item: CrawlerItem; colors: Map<number, stri
 
       <div className="space-y-2">
         <h3 className="text-sm font-medium">返したステータス</h3>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>ステータス</TableHead>
-              <TableHead>対応</TableHead>
-              <TableHead className={NUM}>回数</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {item.statuses.map((r) => (
-              <TableRow key={`${r.status}:${r.action}`}>
-                <TableCell className="tabular-nums">{r.status}</TableCell>
-                <TableCell>{r.action ? ACTIONS[r.action] : "—"}</TableCell>
-                <TableCell className={NUM}>{formatNumber(r.count)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <StatusTable statuses={item.statuses} />
       </div>
 
       <div className="space-y-2">
@@ -239,11 +178,8 @@ function Content({ item, colors }: { item: CrawlerItem; colors: Map<number, stri
           <TableBody>
             {item.agents.map((a) => (
               <TableRow key={`${a.name}:${a.verified}`}>
-                <TableCell title={a.user_agent || "UA なし"}>
-                  <div className="truncate font-medium">{a.name}</div>
-                  <div className="truncate text-xs text-ink-3">{a.user_agent || "—"}</div>
-                </TableCell>
-                <TableCell className={a.verified === null ? "text-ink-3" : undefined}>{verifiedLabel(a.verified)}</TableCell>
+                <AgentCell name={a.name} userAgent={a.user_agent} />
+                <VerifiedCell verified={a.verified} />
                 <TableCell className={NUM}>{formatNumber(a.requests)}</TableCell>
               </TableRow>
             ))}
@@ -261,7 +197,7 @@ export function CrawlerDialog({
   colors,
   onClose,
 }: {
-  endpoint: string; // /api/demo/access
+  endpoint: string; // /api/access（デモは /api/demo/access）
   query: string; // 期間・比べる
   open: string | null; // 押した行の印
   colors: Map<number, string>;
@@ -277,13 +213,7 @@ export function CrawlerDialog({
           <DialogTitle>{item?.title ?? ""}</DialogTitle>
           <DialogDescription>{item ? item.bots.join("、") : "クローラー"}</DialogDescription>
         </DialogHeader>
-        {result === null ? (
-          <p className="py-6 text-center text-ink-3">取得中…</p>
-        ) : result.error ? (
-          <p className="py-6 text-ink-2">{result.error}</p>
-        ) : (
-          item && <Content item={item} colors={colors} />
-        )}
+        <DialogResult result={result}>{(data) => <Content item={data} colors={colors} />}</DialogResult>
       </DialogContent>
     </Dialog>
   );

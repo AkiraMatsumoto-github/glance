@@ -28,27 +28,19 @@ from glance.sync.sitemap import (
     within,
 )
 from glance.sync.values import bing_date, country_code, device, page_path
-from tests.conftest import add_site, db_query, other_tenant
+from tests.conftest import add_site, at_noon, db_query, make_syncer, other_tenant
 
 TODAY = date(2026, 11, 20)
 
 
 def syncer(app: FastAPI, today: date = TODAY) -> Syncer:
-    return Syncer(
-        app.state.sessionmaker,
-        app.state.google_factory,
-        app.state.bing_client,
-        app.state.cipher,
-        today,
-        sitemap_fetcher=FakeSitemapFetcher(),
-        allowed_emails=app.state.settings.allowed_email_list,
-    )
+    return make_syncer(app, at_noon(today))
 
 
 async def linked_site(client: AsyncClient) -> dict:
     """LogiShift を追加し、Search Console と Bing を紐づける。"""
     site = await add_site(client, "900000001", "sc-domain:logishift.example")
-    key = (await client.post("/api/bing/keys", json={"name": "k", "key": "good-key-1234"})).json()
+    key = (await client.post("/api/bing/keys", json={"name": "k", "secret": "good-key-1234"})).json()
     linked = await client.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": "https://www.logishift.example/"})
     assert linked.status_code == 204
     return site
@@ -236,10 +228,7 @@ async def test_sync_months_fills_only_missing_past_days(
     google.days.clear()
 
     # 過去分（コマンドの --months）: 3ヶ月前の月初（8月1日）から、数字の無い日と、ふだんの直近の分だけを取る
-    past = Syncer(
-        app.state.sessionmaker, app.state.google_factory, app.state.bing_client, app.state.cipher, TODAY,
-        sitemap_fetcher=FakeSitemapFetcher(), allowed_emails=app.state.settings.allowed_email_list, gsc_months=3,
-    )
+    past = make_syncer(app, at_noon(TODAY), gsc_months=3)
     assert all(o.error is None for o in await past.run({"gsc"}))
     august = [date(2026, 8, 1) + timedelta(days=i) for i in range(31)]
     recent = [TODAY - timedelta(days=3) + timedelta(days=i) for i in range(4)]
@@ -575,10 +564,7 @@ async def test_sync_skips_users_and_keys_that_are_not_allowed(
     await linked_site(logged_in)
     other = other_tenant(database_url)
     # 許可リストから外した人の許可では、Search Console を取らない
-    outcomes = await Syncer(
-        app.state.sessionmaker, app.state.google_factory, app.state.bing_client, app.state.cipher, TODAY,
-        sitemap_fetcher=FakeSitemapFetcher(), allowed_emails=[],
-    ).run({"gsc"})
+    outcomes = await make_syncer(app, at_noon(TODAY), allowed_emails=[]).run({"gsc"})
     assert outcomes and all("許可リストにいません" in (o.error or "") for o in outcomes)
     # 取らなかった表は、サイトマップも含めて取得ログに残る
     assert {o.table for o in outcomes} == {"gsc_site", "gsc_page", "gsc_query_page", "sitemap_urls"}
@@ -601,23 +587,23 @@ def _synced(database_url: str) -> dict[str, int]:
 async def test_open_syncs_once_a_day(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     site = await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     response = await logged_in.post("/api/sync", json={})
-    assert response.status_code == 200 and response.json() == {"running": True}
+    assert response.status_code == 200 and response.json() == {"running": ["gsc"]}
     await app.state.auto_sync.wait()
-    assert (await logged_in.get("/api/sync")).json() == {"running": False}
+    assert (await logged_in.get("/api/sync")).json() == {"running": []}
     first = _synced(database_url)
     assert set(first) == {"gsc"}
     assert db_query(database_url, "SELECT count(*) > 0 FROM gsc_site") == [(True,)]
 
     # 同じ日に開き直しても、取り直さない
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
     await app.state.auto_sync.wait()
     assert _synced(database_url) == first
 
     # その日に新しく紐づけたもの（Bing）は、次に開いたときに取る。取り終えた Search Console は取り直さない
-    key = (await logged_in.post("/api/bing/keys", json={"name": "k", "key": "good-key-1234"})).json()
+    key = (await logged_in.post("/api/bing/keys", json={"name": "k", "secret": "good-key-1234"})).json()
     linked = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": "https://www.logishift.example/"})
     assert linked.status_code == 204
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["bing"]}
     await app.state.auto_sync.wait()
     after = _synced(database_url)
     assert after["gsc"] == first["gsc"] and after["bing"] > 0
@@ -627,10 +613,10 @@ async def test_open_counts_failures_as_done(app: FastAPI, logged_in: AsyncClient
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     # 紐づけた人がいない（失敗する）紐づけも、その日は取り直さない（同じ失敗で何度も呼ばない）
     db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc"]}
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT bool_and(NOT ok) FROM sync_runs") == [(True,)]
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
 
 
 async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
@@ -647,9 +633,9 @@ async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, d
         (other_site,),
     )
     # 自分のサイトに紐づけが無ければ、何も始めない
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc"]}
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT count(*) FROM sync_runs WHERE site_id = %s", (other_site,)) == [(0,)]
     assert _synced(database_url)["gsc"] > 0

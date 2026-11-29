@@ -1,17 +1,17 @@
 """デモのサイト設定のダミー（screen_design.md §4・§6、technical_design.md §6.4）。
 
-サイトは「デモサイト A〜E」。Search Console と Bing を紐づけ済みにする（Bing のキーは1つ）。
+サイトは「デモサイト A〜E」。Search Console・Bing・Cloudflare を紐づけ済みにする（Bing のキー・Cloudflare のトークンは1つずつ）。
 「デモサイト F」は、まだ追加していない GA4 のプロパティで、Search Console のサイトが見つからない例。
 ドメインの .example は、例のために取ってあるもので実在しない。DB・Google・Bing・利用者のデータには触れない。
 """
 
 from glance.errors import AppError
-from glance.google.fake import DEMO_SITES
+from glance.google.fake import DEMO_SITES, demo_domain
 
 NOT_ADDED = ("900000006", "デモサイト F")
 
 # GA4 のプロパティ（のウェブのデータストリーム）のドメイン
-_DOMAINS = {pid: f"demo-{name[-1].lower()}.example" for pid, name in [*DEMO_SITES, NOT_ADDED]}
+_DOMAINS = {pid: demo_domain(name) for pid, name in [*DEMO_SITES, NOT_ADDED]}
 
 # ログインしたアカウントが見られる Search Console のサイト。F のドメインのものはない。
 # ほかのドメインと合わない URL のサイトも1つ置き、選ぶ一覧に出る例にする
@@ -20,6 +20,10 @@ GSC_SITES = [f"sc-domain:{_DOMAINS[pid]}" for pid, _ in DEMO_SITES] + ["https://
 # 保存済みの Bing のキー（名前と末尾4文字だけ）と、そのキーで見られるサイト
 BING_KEYS = [{"id": 1, "name": "デモのキー", "last4": "demo"}]
 BING_SITES = [f"https://{_DOMAINS[pid]}/" for pid, _ in DEMO_SITES]
+
+# 保存済みの Cloudflare の API トークンと、そのトークンで見られるドメイン（ゾーン）。紐づけていないドメインも1つ置く
+CLOUDFLARE_TOKENS = [{"id": 1, "name": "デモのトークン", "last4": "demo"}]
+CLOUDFLARE_ZONES = [_DOMAINS[pid] for pid, _ in DEMO_SITES] + ["demo-shop.example"]
 
 
 def sites() -> list[dict]:
@@ -32,6 +36,8 @@ def sites() -> list[dict]:
                 "gsc_site_url": f"sc-domain:{_DOMAINS[pid]}",
                 "bing_site_url": f"https://{_DOMAINS[pid]}/",
                 "bing_key_id": 1,
+                "cloudflare_zone": _DOMAINS[pid],
+                "cloudflare_token_id": 1,
             },
         }
         for i, (pid, name) in enumerate(DEMO_SITES)

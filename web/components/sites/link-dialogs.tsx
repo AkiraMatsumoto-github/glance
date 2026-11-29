@@ -15,10 +15,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, errorMessage } from "@/lib/api";
-import type { BingKey, GscChoice, Site } from "@/lib/types";
+import type { GscChoice, SavedKey, Site } from "@/lib/types";
 import { useData, useSave } from "@/lib/use-data";
 
-// サイト設定の、Search Console と Bing の紐づけのダイアログ（docs/01_design/screen_design.md §4）。
+// サイト設定の、Search Console・Bing・Cloudflare の紐づけのダイアログ（docs/01_design/screen_design.md §4）。
 // 本物は /api、デモは /api/demo から一覧を取る。デモは見るだけで、保存などのボタンは押せない
 
 const NONE = ""; // 「紐づけない」
@@ -31,7 +31,7 @@ type DialogProps = {
   onSaved: () => void; // 保存したら一覧を読み直す
 };
 
-// サイトの一覧から1つ選ぶ。最後に「紐づけない」
+// 紐づけ先（サイト・ドメイン）の一覧から1つ選ぶ。最後に「紐づけない」
 function SiteChoices({
   name,
   options,
@@ -39,6 +39,7 @@ function SiteChoices({
   onChange,
   demo,
   badge,
+  legend = "サイト",
 }: {
   name: string;
   options: string[];
@@ -46,11 +47,12 @@ function SiteChoices({
   onChange: (value: string) => void;
   demo: boolean;
   badge?: (option: string) => ReactNode;
+  legend?: string;
 }) {
   return (
     <fieldset disabled={demo} title={demo ? LOCKED : undefined}>
-      <legend className="mb-1.5 text-xs font-medium text-ink-3">サイト</legend>
-      {options.length === 0 && <p className="mb-2 text-ink-3">見られるサイトがありません。</p>}
+      <legend className="mb-1.5 text-xs font-medium text-ink-3">{legend}</legend>
+      {options.length === 0 && <p className="mb-2 text-ink-3">見られる{legend}がありません。</p>}
       <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border">
         {[...options, NONE].map((option) => (
           <li key={option || "none"}>
@@ -179,10 +181,72 @@ function GscBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: S
   );
 }
 
-// --- Bing -----------------------------------------------------------------------------------
+// --- キーで見る連携（Bing の API キー・Cloudflare の API トークン）-----------------------------------------
+// キーを選び（または新しく入れ）、そのキーで見られる紐づけ先から選ぶ。キーは顧客ごとに複数持て、画面には名前と末尾4文字だけを出す。
+// Bing と Cloudflare は、言葉と取り先だけが違う（API も共通。src/glance/keys.py）
 
-// 使う API キーを選び（初めてなら名前を付けて入れる）、そのキーで見られるサイトから選ぶ。
-// キーは顧客ごとに複数持て、画面には名前と末尾4文字だけを出す
+type KeyLink = {
+  name: string; // ラジオの名前
+  keysPath: string; // 保存済みのキーの一覧（base からの道）。保存は POST、入れ直しは PUT {keysPath}/{id}
+  targetsPath: string; // そのキーで見られる紐づけ先（{keysPath}/{id}/{targetsPath}）
+  linkedKeyId: (site: Site) => number | null;
+  linkedTarget: (site: Site) => string | null;
+  save: (site: Site, keyId: number, target: string | null) => Promise<unknown>;
+  words: {
+    key: string; // 欄の見出し（API キー・API トークン）
+    keyName: string; // 名前の欄（キーの名前）
+    keyNamePlaceholder: string;
+    secretPlaceholder: string;
+    addKey: string; // 新しいキーを追加
+    saveKey: string; // キーを保存
+    target: string; // 紐づけ先（サイト・ドメイン）
+    help: string; // キーの作り方
+  };
+};
+
+const BING: KeyLink = {
+  name: "bing",
+  keysPath: "/bing/keys",
+  targetsPath: "sites",
+  linkedKeyId: (site) => site.links.bing_key_id,
+  linkedTarget: (site) => site.links.bing_site_url,
+  save: (site, keyId, target) =>
+    api(`/api/sites/${site.id}/bing`, { method: "PUT", json: { key_id: keyId, site_url: target } }),
+  words: {
+    key: "API キー",
+    keyName: "キーの名前",
+    keyNamePlaceholder: "名前（例: LogiShift 用）",
+    secretPlaceholder: "API キーを貼り付ける",
+    addKey: "新しいキーを追加",
+    saveKey: "キーを保存",
+    target: "サイト",
+    help: "キーは Bing Webmaster Tools の「設定」→「API アクセス」で発行します。キーは画面に出さず、末尾4文字だけを出します。入れ直すと、そのキーを使う全サイトに効きます。",
+  },
+};
+
+// Cloudflare の API トークン（docs/01_design/screen_design.md §4・§9）。紐づけ先はドメイン（ゾーン）
+const CLOUDFLARE: KeyLink = {
+  name: "cloudflare",
+  keysPath: "/cloudflare/tokens",
+  targetsPath: "zones",
+  linkedKeyId: (site) => site.links.cloudflare_token_id,
+  linkedTarget: (site) => site.links.cloudflare_zone,
+  save: (site, keyId, target) =>
+    api(`/api/sites/${site.id}/cloudflare`, { method: "PUT", json: { token_id: keyId, zone: target } }),
+  words: {
+    key: "API トークン",
+    keyName: "トークンの名前",
+    keyNamePlaceholder: "名前（例: LogiShift の Cloudflare）",
+    secretPlaceholder: "API トークンを貼り付ける",
+    addKey: "新しいトークンを追加",
+    saveKey: "トークンを保存",
+    target: "ドメイン",
+    help:
+      "トークンは Cloudflare の「マイプロフィール」→「API トークン」で作ります。権限は「アカウント → Account Analytics → 読み取り」「ゾーン → Zone → 読み取り」「ユーザー → User Details → 読み取り」の3つ。" +
+      "トークンは画面に出さず、末尾4文字だけを出します。入れ直すと、そのトークンを使う全サイトに効きます。",
+  },
+};
+
 export function BingDialog({ site, base, demo, onClose, onSaved }: DialogProps) {
   return (
     <LinkDialog
@@ -191,7 +255,22 @@ export function BingDialog({ site, base, demo, onClose, onSaved }: DialogProps) 
       title="Bing を設定"
       description={`Bing Webmaster Tools の API キーで見られるサイトから、「${site?.name ?? ""}」に紐づけるサイトを選びます。`}
     >
-      {site && <BingBody key={site.id} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />}
+      {site && <KeyLinkBody key={site.id} link={BING} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />}
+    </LinkDialog>
+  );
+}
+
+export function CloudflareDialog({ site, base, demo, onClose, onSaved }: DialogProps) {
+  return (
+    <LinkDialog
+      open={site !== null}
+      onClose={onClose}
+      title="Cloudflare を設定"
+      description={`Cloudflare の API トークンで見られるドメインから、「${site?.name ?? ""}」に紐づけるドメインを選びます。`}
+    >
+      {site && (
+        <KeyLinkBody key={site.id} link={CLOUDFLARE} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />
+      )}
     </LinkDialog>
   );
 }
@@ -199,34 +278,35 @@ export function BingDialog({ site, base, demo, onClose, onSaved }: DialogProps) 
 const NEW_KEY = "new";
 type KeyChoice = number | typeof NEW_KEY;
 
-function BingBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: Site }) {
-  const loadedKeys = useData<BingKey[]>(`${base}/bing/keys`);
-  const [added, setAdded] = useState<BingKey[]>([]); // このダイアログで保存したキー
+function KeyLinkBody({ link, site, base, demo, onClose, onSaved }: DialogProps & { link: KeyLink; site: Site }) {
+  const loadedKeys = useData<SavedKey[]>(`${base}${link.keysPath}`);
+  const [added, setAdded] = useState<SavedKey[]>([]); // このダイアログで保存したキー
   const [picked, setPicked] = useState<KeyChoice | null>(null);
   const [pickedSite, setPickedSite] = useState<string | null>(null);
-  // キーを保存・入れ直したら、そのキーで見られるサイトを取り直す（入れ直しは同じ url なので、印を増やす）
+  // キーを保存・入れ直したら、そのキーで見られる紐づけ先を取り直す（入れ直しは同じ url なので、印を増やす）
   const [sitesReload, setSitesReload] = useState(0);
   const keys = loadedKeys?.data ? [...loadedKeys.data.filter((k) => !added.some((a) => a.id === k.id)), ...added] : null;
-  const keyChoice = picked ?? site.links.bing_key_id ?? keys?.[0]?.id ?? NEW_KEY;
+  const linkedKey = link.linkedKeyId(site);
+  const keyChoice = picked ?? linkedKey ?? keys?.[0]?.id ?? NEW_KEY;
   const loadedSites = useData<string[]>(
-    keys && keyChoice !== NEW_KEY ? `${base}/bing/keys/${keyChoice}/sites` : null,
+    keys && keyChoice !== NEW_KEY ? `${base}${link.keysPath}/${keyChoice}/${link.targetsPath}` : null,
     sitesReload,
   );
   const sites = loadedSites?.data ?? null;
-  const current = keyChoice === site.links.bing_key_id ? site.links.bing_site_url : null;
+  const current = keyChoice === linkedKey ? link.linkedTarget(site) : null;
   const siteValue = pickedSite !== null && (pickedSite === NONE || sites?.includes(pickedSite)) ? pickedSite : (current ?? NONE);
   const { busy, error, save } = useSave(() => {
     onSaved();
     onClose();
   });
 
-  // キーを選び直したら、サイトは選び直す（初めは、そのキーで紐づけているサイト）
+  // キーを選び直したら、紐づけ先は選び直す（初めは、そのキーで紐づけている先）
   function pickKey(choice: KeyChoice) {
     setPicked(choice);
     setPickedSite(null);
   }
 
-  function keySaved(key: BingKey) {
+  function keySaved(key: SavedKey) {
     setAdded((prev) => [...prev.filter((k) => k.id !== key.id), key]);
     pickKey(key.id);
     setSitesReload((n) => n + 1);
@@ -237,16 +317,25 @@ function BingBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: 
   return (
     <>
       {error && <Notice>{error}</Notice>}
-      <BingKeyPicker keys={keys} value={keyChoice} demo={demo} onPick={pickKey} onKeySaved={keySaved} />
+      <KeyPicker link={link} keys={keys} value={keyChoice} demo={demo} onPick={pickKey} onKeySaved={keySaved} />
 
       {keyChoice === NEW_KEY ? (
-        <p className="text-ink-3">キーを保存すると、そのキーで見られるサイトが出ます。</p>
+        <p className="text-ink-3">
+          {link.words.key}を保存すると、そのキーで見られる{link.words.target}が出ます。
+        </p>
       ) : !loadedSites ? (
         <p className="text-ink-3">読み込み中…</p>
       ) : !sites ? (
         <Notice>{loadedSites.error}</Notice>
       ) : (
-        <SiteChoices name="bing" options={sites} value={siteValue} onChange={setPickedSite} demo={demo} />
+        <SiteChoices
+          name={link.name}
+          options={sites}
+          value={siteValue}
+          onChange={setPickedSite}
+          demo={demo}
+          legend={link.words.target}
+        />
       )}
 
       <Footer
@@ -254,14 +343,7 @@ function BingBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: 
         busy={busy}
         disabled={keyChoice === NEW_KEY}
         onCancel={onClose}
-        onSave={() =>
-          save(() =>
-            api(`/api/sites/${site.id}/bing`, {
-              method: "PUT",
-              json: { key_id: keyChoice === NEW_KEY ? null : keyChoice, site_url: siteValue || null },
-            }),
-          )
-        }
+        onSave={() => keyChoice !== NEW_KEY && save(() => link.save(site, keyChoice, siteValue || null))}
       />
     </>
   );
@@ -269,34 +351,37 @@ function BingBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: 
 
 // 使うキーを選ぶ。選んだキーは入れ直せ、最後の「新しいキーを追加」で名前を付けて入れる。
 // 保存したキー（新しく入れた・入れ直した）は onKeySaved で返す
-function BingKeyPicker({
+function KeyPicker({
+  link,
   keys,
   value,
   demo,
   onPick,
   onKeySaved,
 }: {
-  keys: BingKey[];
+  link: KeyLink;
+  keys: SavedKey[];
   value: KeyChoice;
   demo: boolean;
   onPick: (choice: KeyChoice) => void;
-  onKeySaved: (key: BingKey) => void;
+  onKeySaved: (key: SavedKey) => void;
 }) {
   const [rekeying, setRekeying] = useState(false);
+  const words = link.words;
 
   function pick(choice: KeyChoice) {
     setRekeying(false);
     onPick(choice);
   }
 
-  function saved(key: BingKey) {
+  function saved(key: SavedKey) {
     setRekeying(false);
     onKeySaved(key);
   }
 
   return (
     <fieldset disabled={demo} title={demo ? LOCKED : undefined} className="space-y-2">
-      <legend className="mb-1.5 text-xs font-medium text-ink-3">API キー</legend>
+      <legend className="mb-1.5 text-xs font-medium text-ink-3">{words.key}</legend>
       <ul className="divide-y rounded-lg border">
         {keys.map((key) => (
           <li key={key.id} className="px-3 py-2 text-sm">
@@ -304,7 +389,7 @@ function BingKeyPicker({
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 in-disabled:cursor-default">
                 <input
                   type="radio"
-                  name="bing-key"
+                  name={`${link.name}-key`}
                   checked={value === key.id}
                   onChange={() => pick(key.id)}
                   className="accent-ink"
@@ -320,10 +405,11 @@ function BingKeyPicker({
             </div>
             {value === key.id && rekeying && (
               <KeyForm
+                words={words}
                 submitLabel="入れ直す"
                 onCancel={() => setRekeying(false)}
                 onSubmit={(_name, secret) =>
-                  api<BingKey>(`/api/bing/keys/${key.id}`, { method: "PUT", json: { key: secret } }).then(saved)
+                  api<SavedKey>(`/api${link.keysPath}/${key.id}`, { method: "PUT", json: { secret } }).then(saved)
                 }
               />
             )}
@@ -333,38 +419,39 @@ function BingKeyPicker({
           <label className="flex cursor-pointer items-center gap-2.5 in-disabled:cursor-default">
             <input
               type="radio"
-              name="bing-key"
+              name={`${link.name}-key`}
               checked={value === NEW_KEY}
               onChange={() => pick(NEW_KEY)}
               className="accent-ink"
             />
-            新しいキーを追加
+            {words.addKey}
           </label>
           {value === NEW_KEY && (
             <KeyForm
+              words={words}
               withName
-              submitLabel="キーを保存"
+              submitLabel={words.saveKey}
               onSubmit={(name, secret) =>
-                api<BingKey>("/api/bing/keys", { method: "POST", json: { name, key: secret } }).then(saved)
+                api<SavedKey>(`/api${link.keysPath}`, { method: "POST", json: { name, secret } }).then(saved)
               }
             />
           )}
         </li>
       </ul>
-      <p className="text-xs text-ink-3">
-        キーは Bing Webmaster Tools の「設定」→「API アクセス」で発行します。キーは画面に出さず、末尾4文字だけを出します。入れ直すと、そのキーを使う全サイトに効きます。
-      </p>
+      <p className="text-xs text-ink-3">{words.help}</p>
     </fieldset>
   );
 }
 
 // キーを入れる欄。名前は新しいキーのときだけ。保存したら呼び出し元が欄を閉じる
 function KeyForm({
+  words,
   withName = false,
   submitLabel,
   onSubmit,
   onCancel,
 }: {
+  words: KeyLink["words"];
   withName?: boolean;
   submitLabel: string;
   onSubmit: (name: string, key: string) => Promise<unknown>;
@@ -391,8 +478,8 @@ function KeyForm({
       {error && <Notice>{error}</Notice>}
       {withName && (
         <Input
-          aria-label="キーの名前"
-          placeholder="名前（例: LogiShift 用）"
+          aria-label={words.keyName}
+          placeholder={words.keyNamePlaceholder}
           value={name}
           maxLength={100}
           onChange={(e) => setName(e.target.value)}
@@ -400,10 +487,10 @@ function KeyForm({
       )}
       <div className="flex gap-2">
         <Input
-          aria-label="API キー"
+          aria-label={words.key}
           type="password"
           autoComplete="off"
-          placeholder="API キーを貼り付ける"
+          placeholder={words.secretPlaceholder}
           value={key}
           onChange={(e) => setKey(e.target.value)}
         />

@@ -10,6 +10,8 @@ from typing import Any, Protocol
 
 import httpx
 
+from glance.http import TIMEOUT_SECONDS
+
 API_URL = "https://ssl.bing.com/webmaster/api.svc/json"
 
 
@@ -37,7 +39,7 @@ class RealBingClient:
 
     async def _get(self, method: str, api_key: str, **params: str) -> list[dict[str, Any]]:
         try:
-            async with httpx.AsyncClient(timeout=60, transport=self._transport) as http:
+            async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport) as http:
                 response = await http.get(f"{API_URL}/{method}", params={**params, "apikey": api_key})
         except httpx.HTTPError:
             # 元の例外はキーを含む URL を持つので、つなげない

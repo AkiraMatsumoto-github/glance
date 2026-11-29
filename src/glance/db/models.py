@@ -1,6 +1,8 @@
 """テーブルの定義（database_design.md §2）。"""
 
 from datetime import date, datetime
+from enum import IntEnum
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -10,6 +12,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -93,18 +96,42 @@ class BingKey(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
-    key_encrypted: Mapped[str] = mapped_column(Text)  # Fernet で暗号化したもの
+    # 項目の名前は Cloudflare のトークンとそろえる（glance/keys.py で同じに扱う）。DB の列は key_encrypted
+    secret_encrypted: Mapped[str] = mapped_column("key_encrypted", Text)  # Fernet で暗号化したもの
     last4: Mapped[str] = mapped_column(String(4))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CloudflareToken(Base):
+    """Cloudflare の API トークン（アクセスの画面。screen_design.md §9）。顧客ごとに複数持て、サイトごとにどれを使うか選ぶ。
+
+    Cloudflare のアカウントごとに1つ作る（権限は Account Analytics・Zone・User Details の読み取り）。
+    トークンそのものは画面に出さず、名前と末尾4文字だけを出す。
+    """
+
+    __tablename__ = "cloudflare_tokens"
+    __table_args__ = (UniqueConstraint("tenant_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    # Fernet で暗号化したもの。項目の名前は Bing のキーとそろえる（glance/keys.py）。DB の列は token_encrypted
+    secret_encrypted: Mapped[str] = mapped_column("token_encrypted", Text)
+    last4: Mapped[str] = mapped_column(String(4))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+Source = Literal["gsc", "bing", "cloudflare"]  # 取り込むソース（GA4 は取り込まない）
+
+
 class Connection(Base):
     """データ接続。ソースごとに1行で、この行があれば紐づけている。紐づけを外すと消す。
 
-    target は紐づけ先（Search Console・Bing のサイトの URL。GA4 はサイトのプロパティ ID を使うので空）。
+    target は紐づけ先（Search Console・Bing のサイトの URL、Cloudflare はドメイン（ゾーンの名前）。GA4 はサイトのプロパティ ID を使うので空）。
     Google（GA4・Search Console）は、どの利用者の更新トークンで API を呼ぶかを持つ。
-    Bing は、どのキーで API を呼ぶかを持つ（使っているキーは消せない）。
+    Bing・Cloudflare は、どのキー・トークンで API を呼ぶかを持つ（使っているキー・トークンは消せない）。
     """
 
     __tablename__ = "connections"
@@ -115,11 +142,12 @@ class Connection(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"))
-    source: Mapped[str] = mapped_column(String(16))  # ga4 / gsc / bing
+    source: Mapped[str] = mapped_column(String(16))  # ga4 / gsc / bing / cloudflare
     auth_method: Mapped[str] = mapped_column(String(16))  # google / api_key
     target: Mapped[str | None] = mapped_column(Text)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     bing_key_id: Mapped[int | None] = mapped_column(ForeignKey("bing_keys.id", ondelete="RESTRICT"))
+    cloudflare_token_id: Mapped[int | None] = mapped_column(ForeignKey("cloudflare_tokens.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -138,7 +166,7 @@ class SyncRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
-    source: Mapped[str] = mapped_column(String(16))  # gsc / bing
+    source: Mapped[str] = mapped_column(String(16))  # gsc / bing / cloudflare
     table_name: Mapped[str] = mapped_column(String(64))
     # 取った先（Search Console・Bing のサイトの URL）。紐づけ先を変えたら、前の先の数字を消して取り直すのに使う
     target: Mapped[str | None] = mapped_column(Text)
@@ -147,6 +175,7 @@ class SyncRun(Base):
     rows: Mapped[int] = mapped_column(Integer, default=0)
     ok: Mapped[bool] = mapped_column(Boolean)
     error: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)  # 成功したが、知らせておくこと（件数の上限に達した、など）
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -243,3 +272,103 @@ class SitemapUrl(Base):
 
     site_id: Mapped[int] = _site_fk()
     path: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+# --- アクセス（Cloudflare。screen_design.md §9、data_sources.md §8、database_design.md §10）-----------------------
+# IP は取らない（2026-11-29 利用者の決定）。数は Cloudflare の抜き取りからの推計。
+# granularity は "day"（1日ごと。ずっと持つ。at はその日の0時（日本時間））と "hour"（1時間ごと。直近48時間だけ持ち、
+# 取り込むたびに入れ替える。at はその時の始まり）。action は Cloudflare がしたこと（CfAction）
+
+
+class CfAction(IntEnum):
+    """Cloudflare がしたこと（securityAction を3つにまとめたもの。glance/sync/cloudflare.py の action_code）。"""
+
+    NONE = 0
+    BLOCK = 1
+    CHALLENGE = 2  # チャレンジを出した（通った・飛ばしたものは NONE）
+
+
+class CfAgent(Base):
+    """UA とボット判定の組（同じ UA でも、ボット判定の有無・種類で別の行。名乗りだけの偽物と見分けるため）。"""
+
+    __tablename__ = "cf_agents"
+    __table_args__ = (UniqueConstraint("user_agent", "verified"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_agent: Mapped[str] = mapped_column(Text)
+    verified: Mapped[str] = mapped_column(String(64))  # Cloudflare の verifiedBotCategory。判定が無ければ ""
+
+
+class CfPath(Base):
+    __tablename__ = "cf_paths"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    path: Mapped[str] = mapped_column(Text, unique=True)
+
+
+class _CfBucket:
+    site_id: Mapped[int] = _site_fk()
+    granularity: Mapped[str] = mapped_column(String(4), primary_key=True)  # day / hour
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+
+
+class CfSiteStat(_CfBucket, Base):
+    """サイトの合計（期間の全部のリクエスト。上位で切らない）。"""
+
+    __tablename__ = "cf_site_stats"
+
+    requests: Mapped[int] = mapped_column(Integer)
+    verified_bots: Mapped[int] = mapped_column(Integer)  # ボット判定のあるもの
+    status_4xx: Mapped[int] = mapped_column(Integer)
+    status_5xx: Mapped[int] = mapped_column(Integer)
+    blocked: Mapped[int] = mapped_column(Integer)
+    challenged: Mapped[int] = mapped_column(Integer)
+
+
+class CfAgentStat(_CfBucket, Base):
+    """UA ごと（ステータス・対応ごと）。ほぼ全部を持つ（1日に数百件）。"""
+
+    __tablename__ = "cf_agent_stats"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("cf_agents.id"), primary_key=True)
+    status: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    action: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer)
+
+
+class CfPageStat(_CfBucket, Base):
+    """ページごと（ステータス・対応ごと）。多い順に上位だけを持つ（glance/sync/cloudflare.py）。"""
+
+    __tablename__ = "cf_page_stats"
+
+    path_id: Mapped[int] = mapped_column(ForeignKey("cf_paths.id"), primary_key=True)
+    status: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    action: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer)
+
+
+class CfCrossStat(_CfBucket, Base):
+    """UA×ページ（ステータスごと）。行を押したときの「来たページ」「来た UA」に使う。多い順に上位だけを持つ。"""
+
+    __tablename__ = "cf_cross_stats"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("cf_agents.id"), primary_key=True)
+    path_id: Mapped[int] = mapped_column(ForeignKey("cf_paths.id"), primary_key=True)
+    status: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer)
+
+
+class RadarBot(Base):
+    """Cloudflare Radar のボットの一覧（GET /radar/bots。BotBase）。UA から運営会社を引くのに使う。全員で共通。
+
+    1日1回、アクセスの取り込みのときに取り直す（全部入れ替える）。UA の型（patterns）の無いボットも持つ。
+    """
+
+    __tablename__ = "radar_bots"
+
+    slug: Mapped[str] = mapped_column(String(200), primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    operator: Mapped[str] = mapped_column(Text)
+    categories: Mapped[list] = mapped_column(JSONB)
+    patterns: Mapped[list] = mapped_column(JSONB)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

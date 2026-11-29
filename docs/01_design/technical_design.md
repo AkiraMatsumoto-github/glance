@@ -54,16 +54,22 @@ glance/
 │   ├── config.py       # 環境変数の読み込み（§9）
 │   ├── logs.py         # 秘密の値をログに出さない（§9）
 │   ├── rekey.py        # 暗号化の鍵を入れ替えた後の暗号化し直し（python -m glance.rekey。§5）
+│   ├── clients.py      # 外の API のクライアントと暗号化を作る（API とコマンドで共通。フェイクモードではダミー）
+│   ├── keys.py         # Bing の API キー・Cloudflare の API トークンの API と取り出し（共通。§6.4）
+│   ├── ids.py          # DB の番号の範囲（API の入口で断る）
+│   ├── jst.py・http.py # 日本時間、外の API の待ち時間など
 │   ├── auth/           # Google ログイン、セッション、クッキー（cookies.py）、トークンの暗号化
 │   ├── google/         # Google（GA4 Data API・Admin API・Search Console API）の呼び出し。client.py が入口、real.py が本物、fake.py がダミー
 │   ├── bing/           # Bing Webmaster API の呼び出し（client.py。本物とダミー）と、キーの API（routes.py）
+│   ├── cloudflare/     # Cloudflare の API の呼び出し（client.py。本物とダミー）と、トークンの API（routes.py）
 │   ├── realtime/       # リアルタイムの取得とサイト横断のまとめ
-│   ├── sites/          # サイト設定（routes.py）、Search Console・Bing の紐づけ（links.py）、Search Console のサイトの選び方（gsc.py）、顧客のサイトの取り出し（common.py）、デモ（demo.py）
+│   ├── sites/          # サイト設定（routes.py）、Search Console・Bing・Cloudflare の紐づけ（links.py）、Search Console のサイトの選び方（gsc.py）、顧客のサイトの取り出し（common.py）、デモ（demo.py）
 │   ├── seo/            # SEO の画面の集計（service.py）、応答の形（schemas.py）、期間（periods.py）、デモ（demo.py）
-│   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、取得ログは common.py。sitemap.py・values.py）
+│   ├── access/         # アクセスの画面。期間（periods.py）と応答の組み立て（build.py）は本物とデモで共通、数は本物（service.py）・デモ（demo.py）が取る。応答の形（schemas.py）、UA の照合と短い名前（bots.py）
+│   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、Cloudflare は cloudflare.py、取得ログは common.py。sitemap.py・values.py）
 │   └── db/             # テーブルの定義、接続
 ├── migrations/         # Alembic
-├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・sites と共通の部品）、lib/（API・データの取り方・型・書式・SEO の計算）
+├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・access・sites と共通の部品）、lib/（API・データの取り方・型・書式・SEO の計算）
 ├── tests/              # pytest。e2e/ は画面の自動テスト（ブラウザで動かす。GLANCE_E2E=1 のときだけ）
 └── docs/
 （VPS に出すときに deploy/・scripts/ を足す。§8・§10）
@@ -108,7 +114,7 @@ glance/
 ## 5. トークンの暗号化
 
 - Fernet（`cryptography`）で暗号化して DB に入れる。鍵は `/etc/glance/glance.env` の `GLANCE_TOKEN_KEY`。作り方は `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`（出てきた値を env に直接書き、どこにも貼らない）。
-- 対象は、Google の更新トークン（`users.refresh_token_encrypted`）と Bing の API キー（`bing_keys.key_encrypted`）。
+- 対象は、Google の更新トークン（`users.refresh_token_encrypted`）、Bing の API キー（`bing_keys.key_encrypted`）、Cloudflare の API トークン（`cloudflare_tokens.token_encrypted`。2026-11-29 に足した）。
 - 鍵を入れ替える手順（`glance/rekey.py`。本番では人が VPS で打つ）:
   1. 新しい鍵を作り、`GLANCE_TOKEN_KEY` を「新しい鍵,古い鍵」と並べて API を再起動する。暗号化は先頭の鍵で行い、復号は並べたどの鍵でもできる（`MultiFernet`）。
   2. `uv run python -m glance.rekey` で、古い鍵で暗号化した値を新しい鍵で暗号化し直す。どの鍵でも復号できない値が1つでもあれば、何も書き換えずに止める（古い鍵を並べ忘れたときに値を壊さないため）。表示するのは件数と行の ID だけで、値は出さない。
@@ -130,13 +136,15 @@ glance/
 | `PATCH /api/sites/{id}` | 名前・並び順を変える |
 | `DELETE /api/sites/{id}` | サイトを消す（接続設定も消す） |
 | `GET`・`PUT /api/sites/{id}/gsc`、`GET`・`POST /api/bing/keys`、`PUT /api/bing/keys/{id}`、`GET /api/bing/keys/{id}/sites`、`PUT /api/sites/{id}/bing` | Search Console・Bing の紐づけ（§6.4） |
+| `GET`・`POST /api/cloudflare/tokens`、`PUT /api/cloudflare/tokens/{id}`、`GET /api/cloudflare/tokens/{id}/zones`、`PUT /api/sites/{id}/cloudflare` | Cloudflare の紐づけ（§6.4） |
 | `GET /api/realtime` | 全サイトのリアルタイムを取る（§6.1） |
 | `GET /api/demo/realtime` | デモ用のダミーの数字（§6.2）。ログイン不要 |
 | `GET /api/seo` | 取り込んだ Search Console・Bing の数字（§6.5） |
-| `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST は今日まだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": bool}`（§6.5） |
+| `GET /api/access`・`/api/access/sites/{id}`・`/api/access/sites/{id}/item`・`/api/access/crawlers`・`/api/access/crawlers/item` | 取り込んだ Cloudflare の数字（アクセスの画面。§6.6） |
+| `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST はまだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": [取り込み中のソース]}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
 | `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
-| `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
+| `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
 
@@ -234,13 +242,13 @@ glance/
 - `index` はインデックスの目安（§6.5）。
 - Bing のとき: 日ごとの `position` は `null`（`totals` の `position` も `null`）。`queries` は空（今は取らない。[data_sources.md](data_sources.md) §4）。`crawl` に日ごとの `{"date", "crawled", "indexed", "errors"}` を入れる（`indexed` はその日の在庫なので足さない）。Google のときの `crawl` は `null`。
 
-### 6.4 サイト設定の紐づけ（Search Console・Bing）と、デモの API
+### 6.4 サイト設定の紐づけ（Search Console・Bing・Cloudflare）と、デモの API
 
-サイト設定は、GA4・Search Console・Bing の列を並べる。Search Console は、GA4 のプロパティを追加するときに一緒に紐づける（[screen_design.md](screen_design.md) §4）。紐づけは接続設定（`connections`）の行で持つ。行があれば紐づけていて、`target` が紐づけ先（サイトの URL）、同じ行にどの認証で呼ぶか（Google は利用者、Bing はキー）を持つ。Bing のキーは `bing_keys` に持つ（[database_design.md](database_design.md) §2）。紐づけを外しても取り込んだ数字は残す。紐づけ先を別のサイトに変えたら、前の先の数字と取得ログを消し、次の取り込みで新しい先の過去分から取る（取得ログの `target` で、前に取った先を見分ける。2026-11-28 コードレビューの対応）。コードは `glance/sites/links.py`（Search Console のサイトの選び方は `glance/sites/gsc.py`、Bing のキーの API は `glance/bing/routes.py`）。
+サイト設定は、GA4・Search Console・Bing・Cloudflare の列を並べる。Search Console は、GA4 のプロパティを追加するときに一緒に紐づける（[screen_design.md](screen_design.md) §4）。紐づけは接続設定（`connections`）の行で持つ。行があれば紐づけていて、`target` が紐づけ先（サイトの URL。Cloudflare はドメイン）、同じ行にどの認証で呼ぶか（Google は利用者、Bing はキー、Cloudflare はトークン）を持つ。Bing のキーは `bing_keys`、Cloudflare のトークンは `cloudflare_tokens` に持つ（[database_design.md](database_design.md) §2）。紐づけを外しても取り込んだ数字は残す。紐づけ先を別のサイトに変えたら、前の先の数字と取得ログを消し、次の取り込みで新しい先の過去分から取る（取得ログの `target` で、前に取った先を見分ける。2026-11-28 コードレビューの対応）。コードは `glance/sites/links.py`（Search Console のサイトの選び方は `glance/sites/gsc.py`、Bing のキーの API は `glance/bing/routes.py`、Cloudflare のトークンの API は `glance/cloudflare/routes.py`）。
 
 **Search Console**
 
-- `GET /api/sites` の各サイトに `links`（`{"gsc_site_url", "bing_site_url", "bing_key_id"}`。紐づけていなければ `null`）。
+- `GET /api/sites` の各サイトに `links`（`{"gsc_site_url", "bing_site_url", "bing_key_id", "cloudflare_zone", "cloudflare_token_id"}`。紐づけていなければ `null`）。
 - `GET /api/ga4/properties` の、追加していないプロパティに `search_console`（`{"site_url": 同じドメインのサイト | null, "candidates": [見られるサイト]}`）。追加済みと、Search Console のサイトの一覧を取れないとき（API を有効にしていないなど）は `null`。このときも GA4 のプロパティの追加はできる。
 - `POST /api/sites` に `gsc_site_url`（任意）。見られるサイトでなければ 400（`unknown_gsc_site`）で、サイトも作らない。
 - `GET /api/sites/{id}/gsc`: `{"current", "suggested", "candidates"}`。`suggested` は同じドメインのサイト。
@@ -251,30 +259,41 @@ glance/
 **Bing**
 
 - `GET /api/bing/keys`: 顧客のキーの一覧 `[{"id", "name", "last4"}]`。キーそのものは返さない。
-- `POST /api/bing/keys`: `{"name", "key"}`。保存の前に `GetUserSites` を呼んで使えるキーか確かめる（使えなければ 400 `invalid_bing_key`）。同じ名前は 409（`name_taken`）。キーは Fernet で暗号化して入れる（§5 と同じ鍵）。
-- `PUT /api/bing/keys/{id}`: `{"key"}`。入れ直し。そのキーを使う全サイトに効く。
+- `POST /api/bing/keys`: `{"name", "secret"}`。保存の前に `GetUserSites` を呼んで使えるキーか確かめる（使えなければ 400 `invalid_bing_key`）。同じ名前は 409（`name_taken`）。キーは Fernet で暗号化して入れる（§5 と同じ鍵）。
+- `PUT /api/bing/keys/{id}`: `{"secret"}`。入れ直し。そのキーを使う全サイトに効く。
 - `GET /api/bing/keys/{id}/sites`: そのキーで見られる（確認済みの）サイトの URL。
-- `PUT /api/sites/{id}/bing`: `{"key_id", "site_url"}`。キーで見られるサイトでなければ 400（`unknown_bing_site`）。`site_url` が `null` で外す（取り込んだ数字とキーは残す）。応答は 204。
+- `PUT /api/sites/{id}/bing`: `{"key_id", "site_url"}`。キーを選んでいなければ 400（`key_required`）、キーで見られるサイトでなければ 400（`unknown_target`）。`site_url` が `null` で外す（取り込んだ数字とキーは残す）。応答は 204。
 - Bing の API はキーをクエリ文字列で送る仕様なので、URL をログ・エラーに出さない（httpx のログは WARNING 以上にし、通信の失敗は元の例外をつなげずに変換する）。
 
-**デモ**（`/api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`。`glance/sites/demo.py`）
+**Cloudflare**（形は Bing と同じ。[screen_design.md](screen_design.md) §4）
+
+Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`cloudflare_tokens`）だが、一覧・保存・入れ直し・紐づけ先の一覧の API と、紐づけ・取り込みでの確かめと取り出しは共通の部品（`glance/keys.py`）で作る（2026-11-29 利用者の決定。初めは Bing の処理を写していた）。ソースごとに違うのは、使えるか確かめる方法と紐づけ先の一覧の取り方だけ。URL の番号が DB の範囲（integer）の外なら 422（`glance/ids.py`）。
+
+- `GET /api/cloudflare/tokens`: 顧客のトークンの一覧 `[{"id", "name", "last4"}]`。トークンそのものは返さない。
+- `POST /api/cloudflare/tokens`: `{"name", "secret"}`。保存の前に `GET /user/tokens/verify` で使えるトークンか確かめる（使えなければ 400 `invalid_cloudflare_token`）。同じ名前は 409（`name_taken`）。Fernet で暗号化して入れる。
+- `PUT /api/cloudflare/tokens/{id}`: `{"secret"}`。入れ直し。そのトークンを使う全サイトに効く。
+- `GET /api/cloudflare/tokens/{id}/zones`: そのトークンで見られるドメイン（ゾーンの名前。`GET /zones`）。
+- `PUT /api/sites/{id}/cloudflare`: `{"token_id", "zone"}`。トークンを選んでいなければ 400（`key_required`）、トークンで見られるドメインでなければ 400（`unknown_target`）。`zone` が `null` で外す（取り込んだ数字とトークンは残す）。応答は 204。
+- トークンはヘッダー（`Authorization: Bearer`）で送り、URL には出さない。
+
+**デモ**（`/api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones`。`glance/sites/demo.py`）
 
 - ログイン不要。デモのサイト設定（[screen_design.md](screen_design.md) §6）が使う。応答の形は本物と同じ。
-- サイトは「デモサイト A〜E」（`glance/google/fake.py` の `DEMO_SITES`）で、Search Console と Bing（キーは「デモのキー」1つ）を紐づけ済み。ドメインは `demo-a.example` など（`.example` は例のために取ってあるもので、実在しない）。プロパティは、その5つ（追加済み）と、未追加で Search Console のサイトが見つからない「デモサイト F」。
+- サイトは「デモサイト A〜E」（`glance/google/fake.py` の `DEMO_SITES`）で、Search Console・Bing（キーは「デモのキー」1つ）・Cloudflare（トークンは1つ）を紐づけ済み。ドメインは `demo-a.example` など（`.example` は例のために取ってあるもので、実在しない）。プロパティは、その5つ（追加済み）と、未追加で Search Console のサイトが見つからない「デモサイト F」。
 - 書き込みの API はない（デモのサイト設定は見るだけ）。DB・Google・Bing・利用者のデータには触れない（テストで確かめる）。
 
-**手元・テスト**: フェイクモードでは、Search Console のサイトの一覧とデータストリームはダミー（`glance/google/fake.py`）、Bing は `FakeBingClient`（「bad」で始まるキーを使えないキーとする）。フェイクモードでも Bing のキーを保存するには `GLANCE_TOKEN_KEY` が要る。
+**手元・テスト**: フェイクモードでは、Search Console のサイトの一覧とデータストリームはダミー（`glance/google/fake.py`）、Bing は `FakeBingClient`、Cloudflare は `FakeCloudflareClient`（どちらも「bad」で始まるキー・トークンを使えないものとする。Cloudflare のドメインは `demo-a.example` など）。フェイクモードでも Bing のキー・Cloudflare のトークンを保存するには `GLANCE_TOKEN_KEY` が要る。
 
 ### 6.5 取り込み（画面を開いたとき・`python -m glance.sync`）と `GET /api/seo`
 
 **画面を開いたときの取り込み**（`glance/sync/auto.py`。2026-11-29 利用者の決定。毎日のタイマーはやめた）
 
-- ログイン後の画面（リアルタイム・SEO・サイト設定）を開くたび（画面を移るたびも）、画面が `POST /api/sync` を呼ぶ（[screen_design.md](screen_design.md) §1）。
-- API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`）ごとに、今日（日本時間）その紐づけ先（`target`）の取得ログがあるかを見る。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに `{"running": true}` を返す。
-  - 1日に何回開いても、紐づけごとに1回だけ。失敗した回も数える（同じ失敗で何度も API を呼ばない。翌日にやり直す）。
+- ログイン後の画面（リアルタイム・SEO・アクセス・サイト設定）を開くたび（画面を移るたびも）、画面が `POST /api/sync` を呼ぶ（[screen_design.md](screen_design.md) §1）。
+- API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`・`cloudflare`）ごとに、その紐づけ先（`target`）の取得ログが新しいかを見る。Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログ（直近の1時間ごとの数を見るため。2026-11-29 利用者の決定）。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに、取り込み中のソース（`{"running": ["gsc", "cloudflare"]}` など。今始めたものも含む）を返す。
+  - Search Console・Bing は、1日に何回開いても紐づけごとに1回だけ。Cloudflare は10分に1回まで。失敗した回も数える（同じ失敗で何度も API を呼ばない。Search Console・Bing は翌日、Cloudflare は10分後にやり直す）。
   - 新しく紐づけたもの・紐づけ先を変えたものは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）。
-  - 顧客ごとに、動かす取り込みは1つまで（取り込み中に頼まれたら、新しく始めずに `true` を返す）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
-- `GET /api/sync` は、その顧客の取り込みが動いているか。SEO の画面は、取り込み中のあいだ10秒ごとに聞き、終わったら数字を読み直す。
+  - 顧客・ソースごとに、動かす取り込みは1つまで（そのソースが取り込み中なら、重ねて始めない）。ソースどうしは待たない（Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
+- `GET /api/sync` は、その顧客の取り込み中のソース。画面は、取り込み中のあいだ10秒ごとに聞く。SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare の取り込みだけを見て、「取り込み中…」を出し、終わったら数字を読み直す（2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO の画面に出ていた）。
 - 失敗は API のログ（`journalctl -u glance-api`）に「取り込みに失敗」として出し、取得ログにも残す。
 - API を再起動する（デプロイする）と、動いている取り込みは止まる。止まった分は、取得ログのある紐づけは翌日、無い紐づけは次に開いたときに、続きから取る。
 - 長く画面を開かないと取り込まない。Bing は取れる範囲が古い日から消えていくので、数週間に1回は開く。
@@ -282,17 +301,17 @@ glance/
 **取り込みのコマンド**（手で取りたいとき・表ごとの結果を見たいとき。画面からの取り込みと重ねて動かさない）
 
 ```
-uv run python -m glance.sync                 # 紐づけた全サイトの GSC と Bing
-uv run python -m glance.sync --source bing   # Bing だけ（gsc も選べる）
+uv run python -m glance.sync                 # 紐づけた全サイトの GSC・Bing・Cloudflare
+uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare も選べる）
 uv run python -m glance.sync --site 1        # サイトを絞る（何度でも）
 uv run python -m glance.sync --months 16     # Search Console の過去分（16ヶ月前の月初から。1〜16）
 ```
 
 - **過去分（`--months N`）**: Search Console は、N ヶ月前の月初から、まだ数字の無い日も取る（取得済みの日は取り直さない。ふだんの「最終日の3日前から今日まで」も一緒に取る）。途中で失敗したら、もう一度打てば欠けた日から取る。Bing は毎回、取れる範囲を全部取るので関係ない。
 
-**取り込みの処理**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`。画面を開いたときもコマンドも同じ）
+**取り込みの処理**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`、Cloudflare は `cloudflare.py`。画面を開いたときもコマンドも同じ）
 
-- コマンドは、接続先と鍵を `.env` から読む（API と同じ）。GSC は、紐づけた利用者の更新トークンで呼ぶ。Bing は、紐づけたキーで呼ぶ。
+- コマンドは、接続先と鍵を `.env` から読む（API と同じ）。GSC は、紐づけた利用者の更新トークンで呼ぶ。Bing は、紐づけたキーで呼ぶ。Cloudflare は、紐づけたトークンで呼ぶ。
 - **GSC**: 表（`gsc_site`・`gsc_page`・`gsc_query_page`）ごとに、取得済みの最終日の3日前から今日まで、1日ずつ取る。初めては3ヶ月前の月初から（2026-11-29 利用者の決定。16ヶ月分だと、サイトを足したときの取り込みに数分かかるため）。1日分は消してから入れ直す。1回の取得は2.5万行までで、超える日は続きを取る。途中で失敗したら、その表はそこで止める（次回は取得済みの最終日から続ける。数字が1日もない期間（サイトを始める前など）は、前回までに取り終えた日から続ける）。サイトと表は並べて取るが、Search Console を同時に呼ぶのは3つまでにする（上限は利用者ごとに1分1,200回）。上限に当たったら（429、または 403 の `rateLimitExceeded` など）、15秒・30秒・60秒…と待って5回までやり直す。失敗したときは、API が返したエラーの文を取得ログに残す。
 - **GSC のクエリの整理**: 取り込みの後に、翌月8日を過ぎた月のうち、今回取った月とまだ整理していない月について、その月の表示回数が10回未満のクエリを `gsc_query_page` から消す。整理した月は取得ログ（`gsc_query_cleanup`）に残す。クエリ表の取り込みが途中で失敗した回は整理しない（月の数字がそろっていないため。次回、取り終えてから整理する）。取れる最初の月（16ヶ月前）は、Search Console に月の途中からしか残っておらず月の数字がそろわないので整理しない。
 - **サイトマップ**: GSC の表の後に、Search Console に登録したサイトマップ（`sitemaps.list`）を読み、載っている URL のパスで `sitemap_urls` を入れ替える（`glance/sync/sitemap.py`。索引はたどり、.gz も読む。上限はファイル500・URL 20万・1ファイル50MB）。サイトマップの取得は、サイトに直接 HTTP で行う。サーバーの内側に届かせないため、次のようにする（2026-11-28 コードレビュー・セキュリティレビューの対応）。
@@ -300,6 +319,7 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
   - つなぐ前に名前解決し、全部の IP が公開のもの（ループバック・プライベート・リンクローカル・予約・マルチキャストでない）ときだけ、確かめた IP にそのままつなぐ（ドメインの持ち主は名前を内側の IP に向けられるため。確かめた後に名前解決の結果を変えられても届かない）。https の証明書は元のホスト名で確かめる。環境変数のプロキシは使わない。
   - XML は木を作らずに先頭から読み、`loc` だけを拾う（壊れた・悪意のある大きなファイルでメモリを使いすぎないため）。実体（DTD の ENTITY）の宣言があれば読まない。登録が無い・読めない・ドメインの中に1つも無いときは失敗として取得ログに残し、前の URL のままにする。
 - **Bing**: `GetRankAndTrafficStats`・`GetPageStats`・`GetCrawlStats` は日付を選べず、取れる範囲を全部返すので、毎回全部を上書きする（同じ日・週は書き換え）。
+- **Cloudflare**: 1日ごと（ずっと持つ）と1時間ごと（直近48時間だけ持つ）を同じ決まりで取る。取ってある最後の区切りの1つ前から今の区切りまで（初めは32日・48時間）を聞き、聞いた区切りの行を入れ替える。1日ごとは1日ずつ、1時間ごとは24時間ずつまとめて聞く（1回の上限 10,000件まで持つ。上限まで返ったら取得ログの `note` に残す）。Radar のボットの一覧は、前に試してから1日たっていれば取り直す。くわしくは [data_sources.md](data_sources.md) §8。
 - **値のそろえ方**（[database_design.md](database_design.md) §7）: ページは URL をパスに（そろえて同じパスになった行は足し合わせる）、国は3文字を2文字に（分からない国は `(not set)`）、デバイスは小文字、Bing の日付は `/Date(…)/` を日付に。
 - 表・ソースごとに取得ログ（`sync_runs`。取った先 `target` も）を残し、1行ずつ結果を出す。紐づけた利用者・キーを使えないとき（許可リストから外した人など）は、取らなかった表（サイトマップも）ごとに失敗を残す。1つのサイト・ソースで思わぬエラー（DB のエラーなど）が出ても、ほかは続ける。失敗があれば終了コードは 1。
 - 1回目（2026-11-27、手元）: Bing は5サイトとも数秒で終わる。GSC の16ヶ月分は時間がかかる（API を1日1回ずつ呼ぶため）。最初は5サイト×3表を同時に呼んで上限に当たり、全部失敗した（エラーは 403）。同時に呼ぶ数を絞り、上限に当たったら待ってやり直す形にした。
@@ -314,17 +334,19 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - サイトごとに `index`（インデックスの目安）を付ける: `{"sitemap_urls": サイトマップの URL 数 | null（まだ読めていない）, "sitemap_checked_at", "indexed", "pages_shown", "daily"}`。`indexed` は、Google は期間中に imp 1回以上のページのうちサイトマップにあるものの数（サイトマップを読めていなければ `null`）、Bing は `bing_crawl_daily` の期間の中で数字のある最後の日のインデックス数。`pages_shown`（サイトマップに無いものも含めた数）と `daily`（`[{"date", "pages"}]` 日ごとの検索に出たページ数）は Google だけで、Bing は `null`。デモも同じ形。
 - Bing のクロールとインデックスは `bing_crawl_daily` から。期間の全部の日を並べ、数字のない日は `null`（インデックス数は在庫なので 0 にしない）。
 
-### 6.6 アクセスのデモ（`GET /api/demo/access…`）
+### 6.6 アクセス（`GET /api/access…`）とデモ（`GET /api/demo/access…`）
 
-`glance/access/`（型は `schemas.py`、ダミーは `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §9、取り元の項目は [data_sources.md](data_sources.md) §8。本物を作るときも、同じ形で返す。
+`glance/access/`（型は `schemas.py`、期間は `periods.py`、応答の組み立ては `build.py`（本物とデモで共通）、本物の数は `service.py`、ダミーの数は `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §9、取り元の項目と取り込みは [data_sources.md](data_sources.md) §8、表は [database_design.md](database_design.md) §10。本物とデモは同じ形で返す（下は本物のパス。デモは `/api/demo/access…`）。
 
-- 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）。ログイン不要で、DB・Cloudflare・利用者のデータには触れない。
-- `GET /api/demo/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
-- `GET /api/demo/access/sites/{id}`: `{"agents", "ips", "pages"}`（多い順に100件まで）。UA の行は、同じ UA でもボット判定（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。UA の行の `bot`・`operator` は、Cloudflare Radar のボットの一覧で UA が合ったボットと運営会社（`glance/access/bots.py`。UA に一覧の型が含まれていれば、そのボット。いくつも合えば長い型を使う。型の中の `[CHROME_VERSION]` のような印は何にでも合う）。
-- `GET /api/demo/access/sites/{id}/item?kind=ip|agent|page&value=`: 押した行の中身（`totals`・`compare_requests`・`first_seen`・`last_seen`・`series`・`runs`（IP の、時刻順の返し方のまとめ）・`statuses`（ページの、返したステータスの内訳）・`agents`・`ips`・`pages`）。`value` は IP・名前の行の印・ページのパス。その期間に無ければ 404。表の数と中身の数はそろう（どちらも1時間ごとに丸めて足す）。
-- `GET /api/demo/access/crawlers`: クローラーの表。`{"sites", "crawlers": [{"key", "operator", "bots", "totals", "compare_totals", "sites"}]}`（`compare_totals` は比べる期間の合計。指標ごとに比べるため、全部の数を持つ）。`totals` と `sites[]` は `{"requests", "unverified_requests"（ボット判定の無い分）, "blocked", "challenged"}`。行は運営会社ごと（`key` は運営会社の名前、一覧に無いボットは `other`）、`sites` は全サイト（サイトの並び順。来ていなければ 0）。多い順で、一覧に無いボットは最後。人のブラウザと道具（判定も一覧も無いもの）は入れない。
-- `GET /api/demo/access/crawlers/item?key=`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。無ければ 404。表・中身・推移の数はそろう。
-- デモは、Radar の一覧から使う分だけを写した `glance/access/radar_bots_demo.py` を使う（Cloudflare に触れないため）。本物は、一覧を1日1回 Radar から取って置き、画面を開くたびには取らない（[data_sources.md](data_sources.md) §8）。
+- 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）。
+- **本物**はログインが要り、取り込んで貯めた数から作る（その場で Cloudflare は呼ばない）。出すのは、ログインした人の顧客のサイトのうち Cloudflare を紐づけたものだけ（ほかの顧客のサイト・紐づけていないサイトは 404）。24時間は1時間ごとの表、7日・30日は1日ごとの表から出す。`fetched_at` は、いちばん新しく取り込んだ時刻（まだなら `null`）。UA の行の印 `key` は UA の番号。ページ・UA×ページは上位だけを持つので、中身の「来たページ」「来た UA」とページの中身の `verified_bots` は、少なめに出ることがある。
+- **デモ**はログイン不要で、DB・Cloudflare・利用者のデータには触れない。
+- `GET /api/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
+- `GET /api/access/sites/{id}`: `{"agents", "pages"}`（多い順に100件まで。IP は取らない）。UA の行は、同じ UA でもボット判定（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。UA の行の `name` は、UA から作った短い名前（`glance/access/bots.py` の `short_name`）。
+- `GET /api/access/sites/{id}/item?kind=agent|page&value=`: 押した行の中身（`title`・`verified`・`totals`（`requests`・`status_4xx`・`blocked`・`challenged`）・`compare_requests`・`first_seen`・`last_seen`（最初・最後にリクエストのあった区切りの始まり）・`series`・`statuses`（返したステータスの内訳）・`agents`（ページのとき、来た UA）・`pages`（UA のとき、来たページ））。`value` は UA の行の印・ページのパス。その期間に無ければ 404。表の数と中身の数はそろう（デモは、どちらも1時間ごとに丸めて足す）。
+- `GET /api/access/crawlers`: クローラーの表。`{"sites", "crawlers": [{"key", "title", "bots", "totals", "compare_totals", "sites"}]}`（`title` は運営会社の名前、または「一覧に無いボット」）（`compare_totals` は比べる期間の合計。指標ごとに比べるため、全部の数を持つ）。`totals` と `sites[]` は `{"requests", "unverified_requests"（ボット判定の無い分）, "blocked", "challenged"}`。行は運営会社ごと（`key` は運営会社の名前、一覧に無いボットは `other`。UA から運営会社を引くのは Cloudflare Radar のボットの一覧（`glance/access/bots.py`）で、UA に一覧の型が含まれていればそのボット。いくつも合えば長い型を使い、型の中の `[CHROME_VERSION]` のような印は何にでも合う）、`sites` は全サイト（サイトの並び順。来ていなければ 0）。多い順で、一覧に無いボットは最後。人のブラウザと道具（判定も一覧も無いもの）は入れない。
+- `GET /api/access/crawlers/item?key=`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。無ければ 404。表・中身・推移の数はそろう。
+- デモは、Radar の一覧から使う分だけを写した `glance/access/radar_bots_demo.py` を使う（Cloudflare に触れないため）。本物は、取り込みで1日1回 Radar から取って `radar_bots` に置いた一覧を使う（[data_sources.md](data_sources.md) §8）。
 - ダミーは、サイトと時刻（1時間ごと）から決まる。期間は今からさかのぼるので、仕込んだ場面（[screen_design.md](screen_design.md) §9）はいつ開いても期間に入る。
 
 ## 7. 画面（Next.js）
@@ -391,5 +413,5 @@ HTML は Cloudflare の既定ではキャッシュされず、JS・CSS はファ
 | API | uvicorn で 127.0.0.1:8101 |
 | 画面 | `next dev` で localhost:3100。`/api` への要求を手元の FastAPI に中継する（開発サーバーのときだけの設定。静的書き出しでは中継が使えないため） |
 | Google ログイン | OAuth クライアントの戻り先に、手元の URL（`http://localhost:3100/api/auth/callback`）も登録する。同意画面は「テスト」のままでよい（自分をテストユーザーに入れる。更新トークンは7日で切れる） |
-| フェイクモード | `GLANCE_FAKE_GOOGLE=1` で、Google を使わずに動かす。ログインは許可リストの最初のメールアドレスになり、GA4 はダミーの数字を返す（`glance/google/fake.py`）。ダミーのプロパティのうち「エラー確認用」は、リアルタイムが必ず時間切れになる。`GLANCE_PUBLIC_URL` が手元の URL でないと起動しない |
-| テスト | API は pytest（手元の DB コンテナに `glance_test` を作って使う）。Google・Bing の呼び出しは、フェイクや差し替えたクライアントで試す。画面は `tests/e2e/`（Playwright。フェイクモードの API と書き出した画面をテストの中で起動し、デモ・連携・取り込み・SEO の流れをブラウザで確かめる）。ブラウザが要るので `GLANCE_E2E=1` のときだけ動かす（ふだんの `uv run pytest` では飛ばす） |
+| フェイクモード | `GLANCE_FAKE_GOOGLE=1` で、外の API（Google・Bing・Cloudflare・サイトマップ）を使わずに動かす（`glance/clients.py`。名前は Google だけのころの名残）。ログインは許可リストの最初のメールアドレスになり、GA4 はダミーの数字を返す（`glance/google/fake.py`）。ダミーのプロパティのうち「エラー確認用」は、リアルタイムが必ず時間切れになる。`GLANCE_PUBLIC_URL` が手元の URL でないと起動しない |
+| テスト | API は pytest（手元の DB コンテナに `glance_test` を作って使う）。Google・Bing・Cloudflare の呼び出しは、フェイクや差し替えたクライアントで試す。画面は `tests/e2e/`（Playwright。フェイクモードの API と書き出した画面をテストの中で起動し、デモ・連携・取り込み・SEO・アクセスの流れをブラウザで確かめる）。ブラウザが要るので `GLANCE_E2E=1` のときだけ動かす（ふだんの `uv run pytest` では飛ばす） |

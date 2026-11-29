@@ -16,7 +16,7 @@ LeadHub と同じ VPS に Glance を置き、`glance.crosia.jp` で出すまで�
 | §6 | 最初のデプロイと、鍵の入れ替え | 手元・VPS |
 | §7 | Cloudflare（crosia.jp と Tunnel） | Cloudflare・レジストラ・VPS |
 | §8 | Google の設定（アプリを公開する） | GCP・ブラウザ |
-| §9 | 取り込みを確かめる | ブラウザ・VPS |
+| §9 | 取り込みを確かめる（§9.1 は Cloudflare の紐づけ） | ブラウザ・Cloudflare・VPS |
 | §10 | 確かめる | ブラウザ・手元 |
 | §11 | ふだんの運用 | 手元・VPS |
 | §12 | 戻し方 | VPS |
@@ -462,11 +462,34 @@ Search Console・Bing の取り込みは、ログイン中に画面を開いた�
 > Search Console の取り込みは、サイト設定で Search Console を紐づけた人の更新トークンで動く。§8.5 でもらい直した更新トークンが使われる。
 > 「紐づけた利用者がいません」「許可リストにいません」などで失敗したら、本番の画面でログインし直し、サイト設定で紐づけ直す。
 
+### 9.1 Cloudflare を紐づける（アクセスの画面）
+
+アクセスの画面（`/access`）の数字は、サイトごとに Cloudflare の API トークンで取る（[設計書](../docs/01_design/data_sources.md) §8）。
+トークンは Cloudflare のアカウントごとに1つ作る（サイトごとにアカウントが分かれていれば、それぞれで作る）。
+
+1. Cloudflare にそのアカウントでログインし、右上の人の印 →「My Profile（マイプロフィール）」→「API Tokens（API トークン）」→「Create Token（トークンを作成）」
+2. いちばん下の「Custom token（カスタムトークン）」の「Get started（始める）」を押す
+3. 名前は見分けのつくもの（例: `Glance`）。「Permissions（権限）」に、次の3つを足す（どれも Read（読み取り））
+   | 種類 | 項目 | 何に使うか |
+   |---|---|---|
+   | Account（アカウント） | Account Analytics | リクエストの数字 |
+   | Zone（ゾーン） | Zone | ドメインの一覧（サイト設定で選ぶ） |
+   | User（ユーザー） | User Details | ボットの一覧（UA から運営会社を引く） |
+4. 「Account Resources」は、そのアカウントを Include。「Zone Resources」は、そのアカウントの全部のゾーン（または見たいドメインだけ）を Include
+5. 「Continue to summary」→「Create Token」。出たトークンを写す（表示は1回だけ。チャット・ファイル・コミットには貼らない）
+6. https://glance.crosia.jp/settings/sites を開き、サイトの「Cloudflare」の列の「設定する」→ トークンの名前を付けて、写したトークンを貼り、「トークンを保存」
+   （使えないトークンなら、ここで断られる。権限を見直す）。出たドメインから、そのサイトのドメインを選んで「保存」
+7. https://glance.crosia.jp/access を開く。裏で取り込み（初めは32日分。1サイト数十秒ほど）、終わると数字が出る。固定バーの右に「◯ に取得」が出る
+8. 失敗が無いか、§9 の 3. と同じく `journalctl -u glance-api --since today --no-pager | grep 取り込み` で見る
+
+> トークンは Glance の中で暗号化して持つ。Glance に貼ったら、ほかに残さなくてよい（失くしたら作り直して、サイト設定の「入れ直す」で入れる）。
+> 取り込みは、画面を開いたとき、前に取ってから10分たっていれば動く（Search Console・Bing は1日1回のまま）。
+
 ---
 
 ## 10. 確かめる
 
-1. https://glance.crosia.jp/ を開き（§8.5 でログイン済み）、リアルタイム・SEO・サイト設定が、手元と同じサイト・数字で出る
+1. https://glance.crosia.jp/ を開き（§8.5 でログイン済み）、リアルタイム・SEO・サイト設定が、手元と同じサイト・数字で出る。アクセスは、§9.1 で紐づけたサイトの数字が出る
 2. ログインせずに https://glance.crosia.jp/demo（デモ）が出る
 3. 許可リストにない Google アカウントでは「このアカウントは使えません」になる
 4. クッキーとヘッダー（手元）:
@@ -486,7 +509,7 @@ Search Console・Bing の取り込みは、ログイン中に画面を開いた�
 | 新しいコードを出す | 手元で `scripts/deploy_prod.sh`（main に push してから） |
 | ログインできる人を足す・外す | `EDITOR=nano sudoedit /etc/glance/glance.env` の `GLANCE_ALLOWED_EMAILS` → `sudo systemctl restart glance-api` |
 | 取り込みの失敗を見る | `journalctl -u glance-api --since today --no-pager \| grep 取り込み`（失敗だけが出る。成否は DB の取得ログ `sync_runs` にも残る） |
-| 取り込みを動かす | 画面を開く（今日まだの紐づけだけ取る）。同じ日に取り直すとき・表ごとの結果を見たいときは、§6.2 の `glance_run -m glance.sync`（`--site <サイト ID>`・`--source gsc` で絞れる。Search Console の過去分は `--months 16`。新しいサイトは3ヶ月前の月初からしか取らないため）。画面に「取り込み中…」が出ているあいだは動かさない（同じ表を重ねて取らない） |
+| 取り込みを動かす | 画面を開く（Search Console・Bing は今日まだの紐づけだけ、Cloudflare は前に取ってから10分たったものだけ取る）。同じ日に取り直すとき・表ごとの結果を見たいときは、§6.2 の `glance_run -m glance.sync`（`--site <サイト ID>`・`--source gsc`（`bing`・`cloudflare` も）で絞れる。Search Console の過去分は `--months 16`。新しいサイトは3ヶ月前の月初からしか取らないため）。SEO・アクセスの画面に「取り込み中…」が出ているあいだは、そのソースを動かさない（同じ表を重ねて取らない） |
 | API のログを見る | `journalctl -u glance-api -n 100 --no-pager` |
 | 暗号化の鍵を入れ替える | [技術設計書](../docs/01_design/technical_design.md) §5 の手順。コマンドは §6.2 の `glance_run -m glance.rekey` |
 

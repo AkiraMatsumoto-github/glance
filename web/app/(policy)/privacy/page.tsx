@@ -13,7 +13,7 @@ export default function PrivacyPage() {
         <h1 className="text-xl font-semibold">プライバシーポリシー</h1>
         <p className="text-ink-2">
           Glance（以下「本サービス」）は、松本 章（以下「運営者」）が提供する、{"Google アナリティクス 4"}・Google
-          Search Console・Bing Webmaster Tools の数字を、複数のサイトをまとめて1つの画面で見るためのツールです。本サービスでの利用者の情報の扱いを、次のとおり定めます。
+          Search Console・Bing Webmaster Tools・Cloudflare の数字を、複数のサイトをまとめて1つの画面で見るためのツールです。本サービスでの利用者の情報の扱いを、次のとおり定めます。
         </p>
       </header>
 
@@ -32,6 +32,10 @@ export default function PrivacyPage() {
             URL・インデックスの状況など。読み取るだけで、書き換えはしません。
           </li>
           <li>Bing Webmaster Tools の情報：利用者が入力した API キーと、それで取得した検索とクロールのデータ。</li>
+          <li>
+            Cloudflare の情報：利用者が入力した API トークンと、それで取得した、サイトへのリクエストの集計（日時ごとの回数、ブラウザやボットの名乗り（User-Agent）、ページのパス、応答のステータス、Cloudflare
+            がブロック・チャレンジしたか）。サイトを訪れた人の IP アドレスは取得しません。
+          </li>
           <li>利用者が入力した情報：サイトの名前など。</li>
           <li>クッキー：ログインの状態を保つためのクッキー。広告や行動の追跡のためのクッキーは使いません。</li>
         </PolicyList>
@@ -41,7 +45,7 @@ export default function PrivacyPage() {
         <p>取得した情報は、次のことだけに使います。</p>
         <PolicyList>
           <li>利用者本人に、その利用者が許可したサイトの数字を画面で見せるため</li>
-          <li>Google Search Console と Bing Webmaster Tools のデータを、毎日決まった時刻に取り込んでおくため</li>
+          <li>Google Search Console・Bing Webmaster Tools・Cloudflare のデータを、利用者がログイン中に画面を開いたときに取り込んでおくため</li>
           <li>ログインした人が、使うことを許可された人かを確かめるため</li>
           <li>障害の調査と、不正な利用を防ぐため</li>
         </PolicyList>
@@ -65,7 +69,7 @@ export default function PrivacyPage() {
       <PolicySection title="4. 保管と安全">
         <PolicyList>
           <li>運営者が管理するサーバーに保存します。</li>
-          <li>更新トークンと API キーは、暗号化して保存します。</li>
+          <li>更新トークン・API キー・API トークンは、暗号化して保存します。</li>
           <li>データは利用者ごとに分けて保存し、ほかの利用者からは見えません。</li>
           <li>通信は https で暗号化します。通信の中継に、Cloudflare, Inc. のサービスを使います。</li>
         </PolicyList>

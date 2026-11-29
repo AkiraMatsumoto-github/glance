@@ -1,6 +1,6 @@
 """画面の主な流れを、ブラウザで確かめる（GLANCE_E2E=1 のときだけ。tests/e2e/conftest.py）。"""
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 
 def _idle(page: Page) -> None:
@@ -24,12 +24,12 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
     expect(page.get_by_role("group", name="指標").last).to_contain_text("クロールエラー")
 
-    # アクセス（Cloudflare）: 全サイトの様子と、1つのサイトの内訳。IP を押すと、時刻順の返し方のまとめが出る
+    # アクセス（Cloudflare）: 全サイトの様子と、1つのサイトの内訳（UA・ページ。IP は取らない）
     page.get_by_role("navigation").get_by_role("link", name="アクセス").click()
     expect(page.get_by_role("heading", name="リクエストの推移")).to_be_visible(timeout=20_000)
     _idle(page)
     headings = page.get_by_role("heading", level=2).all_inner_texts()
-    assert headings == ["リクエストの推移", "クローラー", "サイト別", "UA", "IP アドレス", "ページ"]
+    assert headings == ["リクエストの推移", "クローラー", "サイト別", "UA", "ページ"]
     # クローラー（運営会社×全サイト）の行を押すと、サイトごとの推移などの中身が出る
     crawlers = page.locator("section").filter(has=page.get_by_role("heading", name="クローラー"))
     crawlers.get_by_role("row").filter(has_text="GoogleBot").click()
@@ -38,22 +38,17 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_role("cell", name="Googlebot-Image/1.0")).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    page.get_by_role("button", name="192.0.2.45").click()
-    dialog = page.get_by_role("dialog")
+    # UA の行のどこを押しても開く（名前ではなく、回数のセルを押す）。返したステータスの内訳が出る
+    ua = page.locator("section").filter(has=page.get_by_role("heading", name="UA", exact=True))
+    ua.get_by_role("row").filter(has_text="Chrome 145 / Windows").first.get_by_role("cell").nth(3).click()
     expect(dialog.get_by_role("cell", name="チャレンジ", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    # ページを押すと、返したステータスの内訳と、来た IP が出る
+    # ページを押すと、返したステータスの内訳と、来た UA が出る。UA の表から、その UA の中身に移る
     page.get_by_role("button", name="/wp-login.php").click()
-    expect(dialog.get_by_role("heading", name="IP", exact=True)).to_be_visible(timeout=20_000)
-    # ページの中身の UA の表から、その UA の中身に移る
+    expect(dialog.get_by_role("heading", name="UA", exact=True)).to_be_visible(timeout=20_000)
     dialog.get_by_role("row").filter(has_text="python-requests/2.32.3").click()
     expect(dialog.get_by_role("heading", name="python-requests/2.32.3")).to_be_visible(timeout=20_000)
-    page.keyboard.press("Escape")
-    expect(dialog).to_be_hidden()
-    # 行のどこを押しても開く（名前ではなく、回数のセルを押す）
-    page.get_by_role("row").filter(has_text="2001:db8:5::3a").get_by_role("cell").nth(3).click()
-    expect(dialog.get_by_role("cell", name="チャレンジ", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     page.get_by_label("表示するサイト").select_option(label="デモサイト B")
@@ -64,6 +59,15 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     page.get_by_role("navigation").get_by_role("link", name="サイト設定").click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)
     assert page.get_by_role("button", name="削除").first.is_disabled()
+    # Cloudflare の列: トークンと、そのトークンで見られるドメインが出る。保存はできない
+    row = page.get_by_role("row").filter(has=page.get_by_label("デモサイト Aの名前"))
+    row.get_by_role("cell").nth(5).get_by_role("button", name="変更").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text("Cloudflare を設定")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_label("demo-a.example")).to_be_checked()
+    expect(dialog.get_by_text("末尾 demo")).to_be_visible()
+    assert dialog.get_by_role("button", name="保存", exact=True).is_disabled()
+    page.keyboard.press("Escape")
 
 
 def test_policy_pages(page: Page, base_url: str) -> None:
@@ -76,8 +80,8 @@ def test_policy_pages(page: Page, base_url: str) -> None:
     assert page.request.get(f"{base_url}/logo.png").headers["content-type"] == "image/png"
 
 
-def test_link_import_and_seo(page: Page, base_url: str) -> None:
-    # ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）
+def _login_and_add_site(page: Page, base_url: str) -> Locator:
+    """ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）。サイト設定の、そのサイトの行を返す。"""
     page.goto(f"{base_url}/login")
     page.get_by_text("Google でログイン").click()
     page.wait_for_url(f"{base_url}/")
@@ -88,9 +92,13 @@ def test_link_import_and_seo(page: Page, base_url: str) -> None:
     expect(dialog.get_by_label("LogiShiftと一緒に紐づける Search Console のサイト")).to_have_value("sc-domain:logishift.example")
     dialog.locator("li").filter(has=page.get_by_text("LogiShift", exact=True)).get_by_role("button", name="追加").click()
     expect(dialog).to_be_hidden(timeout=20_000)
+    return page.get_by_role("row").filter(has=page.get_by_label("LogiShiftの名前"))
+
+
+def test_link_import_and_seo(page: Page, base_url: str) -> None:
+    row = _login_and_add_site(page, base_url)
 
     # Bing: キーを入れて、サイトを選ぶ
-    row = page.get_by_role("row").filter(has=page.get_by_label("LogiShiftの名前"))
     row.get_by_role("cell").nth(4).get_by_role("button", name="設定する").click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("キーの名前").fill("テスト")
@@ -111,3 +119,32 @@ def test_link_import_and_seo(page: Page, base_url: str) -> None:
     expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
     index = page.locator("section").filter(has=page.get_by_role("heading", name="インデックス", exact=True))
     expect(index.get_by_role("row").nth(1)).to_contain_text("LogiShift")
+
+
+def test_link_cloudflare_and_access(page: Page, base_url: str) -> None:
+    row = _login_and_add_site(page, base_url)
+
+    # Cloudflare: トークンを入れて、ドメインを選ぶ（ダミーの Cloudflare）
+    row.get_by_role("cell").nth(5).get_by_role("button", name="設定する").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("トークンの名前").fill("テスト")
+    dialog.get_by_label("API トークン").fill("good-token-0123456789-2222")
+    dialog.get_by_role("button", name="トークンを保存").click()
+    expect(dialog.get_by_text("末尾 2222")).to_be_visible(timeout=20_000)
+    dialog.get_by_label("demo-a.example").check()
+    dialog.get_by_role("button", name="保存", exact=True).click()
+    expect(dialog).to_be_hidden(timeout=20_000)
+    expect(row.get_by_role("cell").nth(5)).to_contain_text("連携あり")
+
+    # アクセス: 画面を開くと裏で取り込み（「取り込み中…」）、終わると数字が出る。クローラーの行を押すと中身が出る
+    page.get_by_role("navigation").get_by_role("link", name="アクセス").click()
+    expect(page.get_by_text("取り込み中…")).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("に取得").first).to_be_visible(timeout=40_000)
+    expect(page.get_by_text("取り込み中…")).to_have_count(0)
+    _idle(page)
+    expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
+    crawlers = page.locator("section").filter(has=page.get_by_role("heading", name="クローラー"))
+    crawlers.get_by_role("row").filter(has_text="GoogleBot").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="サイトごとの推移（1時間ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_role("cell", name="Googlebot/2.1").first).to_be_visible()

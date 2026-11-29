@@ -1,6 +1,7 @@
 """テストの共通部品。手元の DB コンテナに glance_test を作り、マイグレーションを当てて使う。"""
 
 from collections.abc import AsyncIterator
+from datetime import date, datetime, time
 from pathlib import Path
 
 import psycopg
@@ -13,10 +14,14 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 
 from glance.bing.client import BingClient, FakeBingClient
+from glance.cloudflare.client import CloudflareClient, FakeCloudflareClient
 from glance.config import Settings
 from glance.google.fake import FakeGoogleClient
 from glance.google.client import GoogleClient
+from glance.jst import JST
 from glance.main import create_app
+from glance.sync.runner import Syncer
+from glance.sync.sitemap import FakeSitemapFetcher
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = "glance_test"
@@ -53,7 +58,11 @@ def db_query(database_url: str, sql: str, params: tuple = ()) -> list[tuple]:
 
 def clean_database(database_url: str) -> None:
     """テストの前に、テスト用の DB を空にする（顧客は、マイグレーションで作る1つだけにする）。"""
-    db_query(database_url, "TRUNCATE sessions, connections, sites, bing_keys, users RESTART IDENTITY CASCADE")
+    db_query(
+        database_url,
+        "TRUNCATE sessions, connections, sites, bing_keys, cloudflare_tokens, cf_agents, cf_paths, radar_bots, users"
+        " RESTART IDENTITY CASCADE",
+    )
     db_query(database_url, "DELETE FROM tenants WHERE id <> 1")
 
 
@@ -101,10 +110,20 @@ def bing() -> BingClient:
 
 
 @pytest.fixture
-async def app(database_url: str, google: GoogleClient, bing: BingClient) -> AsyncIterator[FastAPI]:
+def cloudflare() -> CloudflareClient:
+    """テストで差し替える Cloudflare のクライアント。既定は「bad」で始まるトークンだけを使えないトークンとするダミー。"""
+    return FakeCloudflareClient()
+
+
+@pytest.fixture
+async def app(database_url: str, google: GoogleClient, bing: BingClient, cloudflare: CloudflareClient) -> AsyncIterator[FastAPI]:
     clean_database(database_url)
     application = create_app(
-        make_settings(database_url), google_factory=lambda _user: google, realtime_timeout=0.5, bing_client=bing
+        make_settings(database_url),
+        google_factory=lambda _user: google,
+        realtime_timeout=0.5,
+        bing_client=bing,
+        cloudflare_client=cloudflare,
     )
     yield application
     await application.state.auto_sync.close()  # 画面を開いたときの取り込みが残っていれば止める
@@ -122,3 +141,25 @@ async def logged_in(client: AsyncClient) -> AsyncClient:
     response = await client.get("/api/auth/login")
     assert response.status_code == 303
     return client
+
+
+def make_syncer(
+    app: FastAPI, now: datetime, *, gsc_months: int | None = None, allowed_emails: list[str] | None = None
+) -> Syncer:
+    """テスト用の取り込み（アプリと同じクライアント・ダミーのサイトマップ）。now は取り込みの「今」。"""
+    return Syncer(
+        app.state.sessionmaker,
+        app.state.google_factory,
+        app.state.bing_client,
+        app.state.cloudflare_client,
+        app.state.cipher,
+        now,
+        sitemap_fetcher=FakeSitemapFetcher(),
+        allowed_emails=app.state.settings.allowed_email_list if allowed_emails is None else allowed_emails,
+        gsc_months=gsc_months,
+    )
+
+
+def at_noon(day: date) -> datetime:
+    """その日の正午（日本時間）。日付で動くテスト（Search Console・Bing）の「今」。"""
+    return datetime.combine(day, time(12), JST)

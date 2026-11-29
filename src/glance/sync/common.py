@@ -20,6 +20,7 @@ class Outcome:
     end: date | None
     rows: int
     error: str | None = None
+    note: str | None = None  # 成功したが、知らせておくこと（件数の上限に達した、など）
 
 
 def error_text(e: BaseException) -> str:
@@ -45,13 +46,14 @@ class SyncLog:
         end: date | None = None,
         rows: int = 0,
         error: str | None = None,
+        note: str | None = None,
     ) -> Outcome:
         async with self._sessions() as db:
             db.add(
                 SyncRun(site_id=site.id, source=source, table_name=table, target=target, start_date=start, end_date=end,
-                        rows=rows, ok=error is None, error=error, started_at=started_at)
+                        rows=rows, ok=error is None, error=error, note=note, started_at=started_at)
             )
             await db.commit()
-        outcome = Outcome(site.name, source, table, start, end, rows, error)
+        outcome = Outcome(site.name, source, table, start, end, rows, error, note)
         self.report(outcome)
         return outcome

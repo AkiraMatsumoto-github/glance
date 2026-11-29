@@ -44,7 +44,14 @@ async def test_properties_suggest_gsc_site(logged_in: AsyncClient) -> None:
 
 async def test_add_site_with_gsc_site(logged_in: AsyncClient, database_url: str) -> None:
     site = await add_site(logged_in, "900000001", "sc-domain:logishift.example")
-    assert site["links"] == {"gsc_site_url": "sc-domain:logishift.example", "bing_site_url": None, "bing_key_id": None}
+    # Bing・Cloudflare は、まだ紐づけていない
+    assert site["links"] == {
+        "gsc_site_url": "sc-domain:logishift.example",
+        "bing_site_url": None,
+        "bing_key_id": None,
+        "cloudflare_zone": None,
+        "cloudflare_token_id": None,
+    }
     assert db_query(database_url, "SELECT source, auth_method, user_id FROM connections ORDER BY source") == [
         ("ga4", "google", 1),
         ("gsc", "google", 1),
@@ -100,18 +107,18 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
     site = await add_site(logged_in, "900000001")
 
     # 使えないキーは保存しない
-    bad = await logged_in.post("/api/bing/keys", json={"name": "LogiShift 用", "key": "key-wrong-0000"})
+    bad = await logged_in.post("/api/bing/keys", json={"name": "LogiShift 用", "secret": "key-wrong-0000"})
     assert bad.status_code == 400
     assert bad.json()["code"] == "invalid_bing_key"
 
-    created = await logged_in.post("/api/bing/keys", json={"name": " LogiShift 用 ", "key": "key-aaaa-1111"})
+    created = await logged_in.post("/api/bing/keys", json={"name": " LogiShift 用 ", "secret": "key-aaaa-1111"})
     assert created.status_code == 201
     key = created.json()
     # キーそのものは返さず、DB にも暗号化して入れる
     assert key == {"id": key["id"], "name": "LogiShift 用", "last4": "1111"}
     [(stored,)] = db_query(database_url, "SELECT key_encrypted FROM bing_keys")
     assert "key-aaaa-1111" not in stored
-    dup = await logged_in.post("/api/bing/keys", json={"name": "LogiShift 用", "key": "key-bbbb-2222"})
+    dup = await logged_in.post("/api/bing/keys", json={"name": "LogiShift 用", "secret": "key-bbbb-2222"})
     assert dup.json()["code"] == "name_taken"
     assert (await logged_in.get("/api/bing/keys")).json() == [key]
     assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == SITES_A
@@ -120,7 +127,7 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
     no_key = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"site_url": SITES_A[0]})
     assert no_key.json()["code"] == "key_required"
     other = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": SITES_B[0]})
-    assert other.json()["code"] == "unknown_bing_site"
+    assert other.json()["code"] == "unknown_target"
     linked = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": SITES_A[0]})
     assert linked.status_code == 204
     links = (await logged_in.get("/api/sites")).json()[0]["links"]
@@ -131,8 +138,8 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
     ]
 
     # 入れ直す。使えないキーなら前のまま
-    assert (await logged_in.put(f"/api/bing/keys/{key['id']}", json={"key": "key-wrong-0000"})).status_code == 400
-    updated = await logged_in.put(f"/api/bing/keys/{key['id']}", json={"key": "key-bbbb-2222"})
+    assert (await logged_in.put(f"/api/bing/keys/{key['id']}", json={"secret": "key-wrong-0000"})).status_code == 400
+    updated = await logged_in.put(f"/api/bing/keys/{key['id']}", json={"secret": "key-bbbb-2222"})
     assert updated.json()["last4"] == "2222"
     assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == SITES_B
 
@@ -146,12 +153,12 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
 
 async def test_other_tenant_cannot_use_links(logged_in: AsyncClient, database_url: str) -> None:
     site = await add_site(logged_in, "900000001")
-    key = (await logged_in.post("/api/bing/keys", json={"name": "k", "key": "good-key-1234"})).json()
+    key = (await logged_in.post("/api/bing/keys", json={"name": "k", "secret": "good-key-1234"})).json()
     other = other_tenant(database_url)
     db_query(database_url, "UPDATE users SET tenant_id = %s", (other,))
     assert (await logged_in.get("/api/bing/keys")).json() == []
     assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).status_code == 404
-    assert (await logged_in.put(f"/api/bing/keys/{key['id']}", json={"key": "good-key-5678"})).status_code == 404
+    assert (await logged_in.put(f"/api/bing/keys/{key['id']}", json={"secret": "good-key-5678"})).status_code == 404
     assert (await logged_in.get(f"/api/sites/{site['id']}/gsc")).status_code == 404
     response = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": None})
     assert response.status_code == 404
@@ -159,7 +166,7 @@ async def test_other_tenant_cannot_use_links(logged_in: AsyncClient, database_ur
 
 async def test_links_require_login(client: AsyncClient) -> None:
     assert (await client.get("/api/bing/keys")).status_code == 401
-    assert (await client.post("/api/bing/keys", json={"name": "k", "key": "good-key-1234"})).status_code == 401
+    assert (await client.post("/api/bing/keys", json={"name": "k", "secret": "good-key-1234"})).status_code == 401
     assert (await client.get("/api/sites/1/gsc")).status_code == 401
     assert (await client.put("/api/sites/1/bing", json={"site_url": None})).status_code == 401
 

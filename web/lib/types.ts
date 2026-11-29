@@ -2,11 +2,18 @@
 
 export type Me = { email: string };
 
-// 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の取り込みが動いているか
-export type SyncStatus = { running: boolean };
+// 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の、取り込みが動いているソース
+export type SyncSource = "gsc" | "bing" | "cloudflare";
+export type SyncStatus = { running: SyncSource[] };
 
-// Search Console・Bing の紐づけ先と、Bing で使うキー。紐づけていないものは null
-export type SiteLinks = { gsc_site_url: string | null; bing_site_url: string | null; bing_key_id: number | null };
+// Search Console・Bing・Cloudflare の紐づけ先と、Bing・Cloudflare で使うキー・トークン。紐づけていないものは null
+export type SiteLinks = {
+  gsc_site_url: string | null;
+  bing_site_url: string | null;
+  bing_key_id: number | null;
+  cloudflare_zone: string | null; // Cloudflare（アクセスの画面）のドメイン
+  cloudflare_token_id: number | null;
+};
 
 export type Site = {
   id: number;
@@ -26,8 +33,8 @@ export type GaProperty = {
 };
 // サイトの Search Console の紐づけ先（current）、同じドメインのサイト（suggested）、選べるサイト
 export type GscChoice = { current: string | null; suggested: string | null; candidates: string[] };
-// Bing の API キー。キーそのものは返らず、名前と末尾4文字だけ
-export type BingKey = { id: number; name: string; last4: string };
+// Bing の API キー・Cloudflare の API トークン。キーそのものは返らず、名前と末尾4文字だけ
+export type SavedKey = { id: number; name: string; last4: string };
 export type GaAccount = { account_id: string; name: string; properties: GaProperty[] };
 
 export type Totals = { page_views: number; active_users: number; key_events: number };
@@ -111,10 +118,11 @@ export type Seo = {
   sites: SeoSite[];
 };
 
-// アクセス（Cloudflare のリクエスト。docs/01_design/technical_design.md §6.6）。いまはデモ（/api/demo/access…）だけ。
+// アクセス（Cloudflare のリクエスト。docs/01_design/technical_design.md §6.6）。本物（/api/access…）とデモ（/api/demo/access…）は同じ形。
 // 回数は Cloudflare の抜き取りからの推計。時刻は日本時間の ISO 形式
 export type AccessPeriod = "last_24_hours" | "last_7_days" | "last_30_days";
 export type AccessCompare = "previous_period" | "none";
+export type AccessBucket = "hour" | "day"; // 区切り。直近24時間は1時間、7日・30日は1日
 export type AccessTotals = {
   requests: number;
   verified_bots: number; // Cloudflare が本物と確かめたボット
@@ -136,18 +144,16 @@ export type AccessSpan = { start: string; end: string };
 export type Access = {
   period: AccessSpan;
   compare: AccessSpan | null;
-  bucket: "hour" | "day";
-  fetched_at: string;
+  bucket: AccessBucket;
+  fetched_at: string | null; // 本物は、いちばん新しく取り込んだ時刻。まだ取り込んでいなければ null
   sites: AccessSite[];
 };
-// 名前（UA）ごと。同じ名前でも、Cloudflare の確認の有無で別の行。verified は確かめたボットの種類（英語）、無ければ null
+// UA ごと。同じ UA でも、ボット判定の有無で別の行。verified はボット判定の種類（英語）、無ければ null
 export type AccessAgentRow = {
   key: string;
   name: string;
   user_agent: string;
   verified: string | null;
-  bot: string | null; // Cloudflare Radar のボットの一覧で、UA が合ったボット（GoogleBot など）
-  operator: string | null; // そのボットの運営会社（Google など）
   requests: number;
   compare_requests: number | null;
   status_403: number;
@@ -155,46 +161,25 @@ export type AccessAgentRow = {
   blocked: number;
   challenged: number;
 };
-export type AccessIpRow = {
-  ip: string;
-  country: string;
-  requests: number;
-  compare_requests: number | null;
-  agent: string;
-  agent_verified: string | null;
-  status_404: number;
-  blocked: number;
-  challenged: number;
-  last_seen: string;
-};
-export type AccessPageRow = { path: string; requests: number; status_403: number; status_404: number; ips: number };
-export type AccessSiteDetail = {
-  site_id: number;
-  name: string;
-  agents: AccessAgentRow[];
-  ips: AccessIpRow[];
-  pages: AccessPageRow[];
-};
-export type AccessItemKind = "ip" | "agent" | "page";
-export type StatusRun = { start: string; end: string; status: number; action: "block" | "challenge" | null; count: number };
+export type AccessPageRow = { path: string; requests: number; status_403: number; status_404: number };
+export type AccessSiteDetail = { agents: AccessAgentRow[]; pages: AccessPageRow[] };
+export type AccessItemKind = "agent" | "page";
+export type ItemPoint = { time: string; requests: number };
+export type StatusCount = { status: number; action: "block" | "challenge" | null; count: number }; // 返したステータスの内訳
 export type AccessItem = {
-  kind: AccessItemKind;
-  value: string;
   title: string;
   verified: string | null;
-  totals: AccessTotals;
+  totals: { requests: number; status_4xx: number; blocked: number; challenged: number };
   compare_requests: number | null;
-  first_seen: string;
-  last_seen: string;
-  series: { time: string; requests: number }[];
-  runs: StatusRun[]; // IP のときだけ
-  statuses: { status: number; action: "block" | "challenge" | null; count: number }[]; // ページのときだけ
+  first_seen: string; // 最初にリクエストのあった区切りの始まり
+  last_seen: string; // 最後にリクエストのあった区切りの始まり
+  series: ItemPoint[];
+  statuses: StatusCount[];
   agents: { key: string; name: string; user_agent: string; verified: string | null; requests: number }[]; // key で UA の中身を聞く
-  ips: { ip: string; country: string; requests: number }[];
   pages: { path: string; status: number; requests: number }[];
 };
 
-// クローラー（UA を Cloudflare Radar のボットの一覧で運営会社にまとめたもの。/api/demo/access/crawlers）。
+// クローラー（UA を Cloudflare Radar のボットの一覧で運営会社にまとめたもの。…/crawlers）。
 // key は運営会社の名前、一覧に無いボット（判定はあるが一覧に合わないもの）は "other"
 export type CrawlerCounts = {
   requests: number;
@@ -204,7 +189,7 @@ export type CrawlerCounts = {
 };
 export type CrawlerRow = {
   key: string;
-  operator: string | null;
+  title: string; // 運営会社の名前、または「一覧に無いボット」
   bots: string[];
   totals: CrawlerCounts;
   compare_totals: CrawlerCounts | null; // 比べる期間の合計（指標ごとの「前と比べて」）。比べないときは null
@@ -212,20 +197,12 @@ export type CrawlerRow = {
 };
 export type AccessCrawlers = { sites: { site_id: number; name: string }[]; crawlers: CrawlerRow[] };
 export type CrawlerItem = {
-  key: string;
-  operator: string | null;
   title: string;
   bots: string[];
   totals: CrawlerCounts;
   compare_requests: number | null;
-  bucket: "hour" | "day";
-  sites: {
-    site_id: number;
-    name: string;
-    requests: number;
-    series: { time: string; requests: number }[];
-    compare_series: { time: string; requests: number }[] | null;
-  }[];
-  statuses: { status: number; action: "block" | "challenge" | null; count: number }[];
+  bucket: AccessBucket;
+  sites: { site_id: number; name: string; requests: number; series: ItemPoint[]; compare_series: ItemPoint[] | null }[];
+  statuses: StatusCount[];
   agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
 };

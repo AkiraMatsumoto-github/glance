@@ -5,7 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 
 import { siteColor } from "@/lib/format";
 
-// リアルタイムと SEO の画面で共通の、サイトの選び方と色（docs/01_design/screen_design.md §3・§7）
+// リアルタイム・SEO・アクセスの画面で共通の、サイトの選び方と色（docs/01_design/screen_design.md §3・§7・§9）
 
 // サイトの色と、選んでいるサイト・合計の線。外したサイトと合計の線は、条件を変えても「更新」を押しても保つ
 // （開き直すと全部オンに戻る）

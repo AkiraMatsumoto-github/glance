@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -106,11 +107,9 @@ async def test_static_pages(database_url: str, tmp_path: object, app: FastAPI) -
     await web.state.engine.dispose()
 
 
-async def test_static_pages_when_the_browser_has_a_copy(database_url: str, tmp_path: object, app: FastAPI) -> None:
-    from pathlib import Path
-
+async def test_static_pages_when_the_browser_has_a_copy(database_url: str, tmp_path: Path) -> None:
     # Next.js の書き出しと同じく、ページ（demo/seo.html）と同じ名前のフォルダ（demo/seo/）がある
-    root = Path(str(tmp_path))
+    root = tmp_path
     (root / "demo" / "seo").mkdir(parents=True)
     (root / "demo" / "seo.html").write_text("seo")
     (root / "404.html").write_text("missing")

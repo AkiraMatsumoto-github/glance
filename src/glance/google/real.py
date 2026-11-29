@@ -36,6 +36,7 @@ from glance.google.client import (
     ReauthRequired,
     Totals,
 )
+from glance.http import ERROR_MESSAGE_MAX, TIMEOUT_SECONDS
 
 PV, UU, KEY_EVENTS, EVENTS = "screenPageViews", "activeUsers", "keyEvents", "eventCount"
 
@@ -147,7 +148,7 @@ class RealGoogleClient:
     async def _gsc(self, method: str, url: str, body: dict[str, Any] | None = None) -> Any:
         await self._ensure_token()
         try:
-            async with httpx.AsyncClient(timeout=60, transport=self._gsc_transport) as http:
+            async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._gsc_transport) as http:
                 response = await http.request(
                     method, url, json=body, headers={"Authorization": f"Bearer {self._credentials.token}"}
                 )
@@ -157,9 +158,9 @@ class RealGoogleClient:
             return response.json()
         text = response.text
         try:
-            message = str(response.json().get("error", {}).get("message", ""))[:300]
+            message = str(response.json().get("error", {}).get("message", ""))[:ERROR_MESSAGE_MAX]
         except ValueError:
-            message = text[:300]
+            message = text[:ERROR_MESSAGE_MAX]
         if response.status_code == 401:
             raise ReauthRequired()
         # 上限（1分あたりの回数など）は、429 のほか 403 でも返る

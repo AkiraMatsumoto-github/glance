@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from glance.auth.crypto import TokenCipher
 from glance.bing.client import BingClient
+from glance.bing.routes import BING_KEYS
 from glance.db.models import BingCrawlDaily, BingKey, BingPageWeekly, BingSiteDaily, Connection, Site
+from glance.keys import site_secret
 from glance.sync.common import CHUNK, Outcome, SyncLog, error_text
 from glance.sync.values import bing_date, page_path
 
@@ -102,15 +104,9 @@ class BingSync:
         return [await self._table(site, target, api_key, table) for table in BING_TABLES]
 
     async def _api_key(self, site: Site, connection: Connection) -> str:
-        if self._cipher is None:
-            raise RuntimeError("暗号化の鍵（GLANCE_TOKEN_KEY）が設定されていません")
         async with self._sessions() as db:
             key = await db.get(BingKey, connection.bing_key_id) if connection.bing_key_id else None
-        if key is None:
-            raise RuntimeError("Bing のキーがありません。サイト設定で Bing を紐づけ直してください")
-        if key.tenant_id != site.tenant_id:  # API は必ず同じ顧客のキーを書くが、念のため
-            raise RuntimeError("紐づけた Bing のキーが、このサイトの顧客のものではありません")
-        return self._cipher.decrypt(key.key_encrypted)
+        return site_secret(self._cipher, BING_KEYS.label, key, site)
 
     async def _table(self, site: Site, target: str, api_key: str, table: str) -> Outcome:
         method, model, keys = BING_TABLES[table]

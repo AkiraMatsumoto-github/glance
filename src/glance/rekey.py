@@ -3,7 +3,8 @@
     uv run python -m glance.rekey --check   # 古い鍵のままの値を数えるだけ（書き換えない）
     uv run python -m glance.rekey           # GLANCE_TOKEN_KEY の先頭の（新しい）鍵で暗号化し直す
 
-対象は、利用者の更新トークン（users.refresh_token_encrypted）と Bing のキー（bing_keys.key_encrypted）。
+対象は、利用者の更新トークン（users.refresh_token_encrypted）、Bing のキー（bing_keys.key_encrypted）、
+Cloudflare のトークン（cloudflare_tokens.token_encrypted）。
 どの鍵でも復号できない値が1つでもあれば、何も書き換えずに止める（古い鍵を並べ忘れたときに、値を壊さないため）。
 値そのものは表示しない（件数と、復号できなかった行の ID だけ）。
 """
@@ -16,14 +17,17 @@ from dataclasses import dataclass, field
 from cryptography.fernet import InvalidToken
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from glance.auth.crypto import TokenCipher
 from glance.config import Settings
-from glance.db.models import BingKey, User
+from glance.db.models import BingKey, CloudflareToken, User
 from glance.db.session import create_engine, create_sessionmaker
 from glance.logs import quiet_secret_logs
 
-TARGETS = [(User, "refresh_token_encrypted"), (BingKey, "key_encrypted")]
+# 暗号化した値の項目（Cloudflare のトークンは 2026-11-29 に足した。初めは入れ忘れていて、古い鍵を外すと読めなくなるところだった）
+Encrypted = InstrumentedAttribute[str] | InstrumentedAttribute[str | None]
+TARGETS: list[Encrypted] = [User.refresh_token_encrypted, BingKey.secret_encrypted, CloudflareToken.secret_encrypted]
 
 
 @dataclass
@@ -37,23 +41,24 @@ class RekeyResult:
 async def rekey(sessionmaker: async_sessionmaker[AsyncSession], cipher: TokenCipher, *, write: bool) -> list[RekeyResult]:
     results: list[RekeyResult] = []
     async with sessionmaker() as db:
-        updates: list[tuple[type[User] | type[BingKey], str, int, str]] = []
-        for model, column in TARGETS:
-            value_column = getattr(model, column)
+        updates: list[tuple[Encrypted, int, str]] = []
+        for column in TARGETS:
+            model = column.class_
             # 取り込み・ログインが同じ行を同時に書き換えないよう、終わるまで行を押さえる
-            rows = (await db.execute(select(model.id, value_column).where(value_column.is_not(None)).with_for_update())).all()
-            result = RekeyResult(f"{model.__tablename__}.{column}", len(rows), 0)
+            rows = (await db.execute(select(model.id, column).where(column.is_not(None)).with_for_update())).all()
+            result = RekeyResult(f"{model.__tablename__}.{column.expression.name}", len(rows), 0)
             for row_id, value in rows:
                 if cipher.is_current(value):
                     continue
                 try:
-                    updates.append((model, column, row_id, cipher.rotate(value)))
+                    updates.append((column, row_id, cipher.rotate(value)))
                     result.old += 1
                 except InvalidToken:
                     result.broken.append(row_id)
             results.append(result)
         if write and updates and not any(r.broken for r in results):
-            for model, column, row_id, value in updates:
+            for column, row_id, value in updates:
+                model = column.class_
                 await db.execute(update(model).where(model.id == row_id).values({column: value}))
             await db.commit()
     return results

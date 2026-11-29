@@ -1,8 +1,8 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
 import type { OkSite } from "@/lib/types";
+import { NUM } from "@/lib/utils";
 
-const NUM = "text-right tabular-nums";
 const LIMIT = 20;
 
 // いま見られているページ。選んだサイトのページをまとめて PV の多い順に20件（docs/01_design/screen_design.md §3）。

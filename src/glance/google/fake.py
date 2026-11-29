@@ -68,6 +68,11 @@ DEMO_SITES = [
     ("900000005", "デモサイト E"),
 ]
 
+
+def demo_domain(name: str) -> str:
+    """デモのサイトのドメイン（デモサイト A → demo-a.example）。.example は例のために取ってあるもので、実在しない。"""
+    return f"demo-{name[-1].lower()}.example"
+
 _TOPICS = [
     "2024年問題",
     "WMS（倉庫管理システム）",

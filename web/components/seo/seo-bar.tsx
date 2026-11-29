@@ -1,9 +1,7 @@
 "use client";
 
-import { LoaderCircle } from "lucide-react";
-
+import { BAR_GRID, CONTROL, RefreshArea } from "@/components/page-bar";
 import { Segmented } from "@/components/segmented";
-import { Button } from "@/components/ui/button";
 import { countDays, formatDate, formatRange } from "@/lib/format";
 import type { Seo, SeoCompareName, SeoEngine, SeoPeriodName } from "@/lib/types";
 
@@ -51,8 +49,6 @@ const COMPARES: { value: SeoCompareName; label: string }[] = [
   { value: "none", label: "比べない" },
 ];
 
-const CONTROL = "h-8 rounded-md border bg-surface px-2 text-sm text-ink";
-
 export function SeoBar({
   filter,
   onChange,
@@ -77,7 +73,7 @@ export function SeoBar({
 
   return (
     // PC は「左の操作｜右の更新」の下に実際の期間。スマホは操作で1行を使い、「更新」は2行目の右に回す（バーを低く保つ）
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 [grid-template-areas:'controls_controls'_'range_refresh'] sm:[grid-template-areas:'controls_refresh'_'range_range']">
+    <div className={BAR_GRID}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 [grid-area:controls] sm:gap-x-5">
         <Segmented
           label="検索エンジン"
@@ -136,19 +132,7 @@ export function SeoBar({
         </label>
       </div>
       {/* いつまでのデータかは「更新」の隣に置く（リアルタイムの「◯ に取得」と同じ位置） */}
-      <div className="flex items-center gap-3 justify-self-end [grid-area:refresh]">
-        {/* 取り込み中は、いつまでのデータかの前に出す。終わると、画面が数字を読み直す（screen_design.md §7） */}
-        {syncing && (
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-ink-3" role="status">
-            <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-            取り込み中…
-          </span>
-        )}
-        {dataUntil && <span className="text-ink-3 max-sm:hidden">{dataUntil}</span>}
-        <Button onClick={onReload} disabled={loading}>
-          {loading ? "取得中…" : "更新"}
-        </Button>
-      </div>
+      <RefreshArea syncing={syncing} info={dataUntil} loading={loading} onReload={onReload} />
       {data && (
         <p className="text-xs text-ink-3 [grid-area:range]">
           {formatRange(data.period.start, data.period.end)}（{countDays(data.period.start, data.period.end)}日間）

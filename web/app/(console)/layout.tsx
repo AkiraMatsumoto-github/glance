@@ -2,7 +2,7 @@ import { AppHeader } from "@/components/app-header";
 import { SyncProvider } from "@/lib/sync";
 
 // ログインした後の画面の共通部分（docs/01_design/screen_design.md §1）。
-// 画面を開いたときに、今日まだの取り込みを API に頼む（SyncProvider）
+// 画面を開いたときに、まだの取り込みを API に頼む（SyncProvider）
 export default function ConsoleLayout({ children }: { children: React.ReactNode }) {
   return (
     <SyncProvider>

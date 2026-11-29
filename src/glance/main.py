@@ -14,14 +14,16 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from glance.access.routes import router as access_router
-from glance.auth.crypto import TokenCipher
 from glance.auth.routes import router as auth_router
-from glance.bing.client import BingClient, FakeBingClient, RealBingClient
+from glance.bing.client import BingClient
 from glance.bing.routes import router as bing_router
+from glance.clients import build_clients
+from glance.cloudflare.client import CloudflareClient
+from glance.cloudflare.routes import router as cloudflare_router
 from glance.config import Settings
 from glance.db.session import create_engine, create_sessionmaker
 from glance.errors import AppError, app_error_handler
-from glance.google.factory import GoogleFactory, default_google_factory
+from glance.google.factory import GoogleFactory
 from glance.logs import quiet_secret_logs
 from glance.realtime.routes import router as realtime_router
 from glance.realtime.service import SITE_TIMEOUT_SECONDS
@@ -72,6 +74,7 @@ def create_app(
     google_factory: GoogleFactory | None = None,
     realtime_timeout: float = SITE_TIMEOUT_SECONDS,
     bing_client: BingClient | None = None,
+    cloudflare_client: CloudflareClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]
     settings.check()
@@ -88,13 +91,15 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
-    # 更新トークンの暗号化（フェイクモードで鍵がないときは使わない）
-    token_key = settings.token_key.get_secret_value()
-    app.state.cipher = TokenCipher(token_key) if token_key else None
-    app.state.google_factory = google_factory or default_google_factory(settings, app.state.cipher)
+    # 暗号化（フェイクモードで鍵がないときは None）と、外の API のクライアント（フェイクモードではダミー。glance/clients.py）。
+    # テストは、Google・Bing・Cloudflare のクライアントを差し替える
+    clients = build_clients(settings)
+    app.state.cipher = clients.cipher
+    app.state.google_factory = google_factory or clients.google_factory
+    app.state.bing_client = bing_client or clients.bing
+    app.state.cloudflare_client = cloudflare_client or clients.cloudflare
+    app.state.sitemap_fetcher = clients.sitemap
     app.state.realtime_timeout = realtime_timeout
-    # Bing は API キーで呼ぶ（利用者ごとのクライアントは要らない）。フェイクモードではダミー
-    app.state.bing_client = bing_client or (FakeBingClient() if settings.fake_google else RealBingClient())
     # 画面を開いたときの取り込み（glance/sync/auto.py）
     app.state.auto_sync = create_auto_sync(app)
 
@@ -131,6 +136,7 @@ def create_app(
     app.include_router(sites_router)
     app.include_router(links_router)
     app.include_router(bing_router)
+    app.include_router(cloudflare_router)
     app.include_router(realtime_router)
     app.include_router(seo_router)
     app.include_router(access_router)
