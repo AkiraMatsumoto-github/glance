@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { OPEN_ROW, OpenButton } from "@/components/access/access-tables";
 import { Stat } from "@/components/selectable-card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -18,7 +19,7 @@ const NUM = "text-right tabular-nums";
 
 export type OpenItem = { kind: AccessItemKind; value: string };
 
-const ACTIONS: Record<NonNullable<StatusRun["action"]>, string> = { block: "ブロック", challenge: "チャレンジを出した" };
+export const ACTIONS: Record<NonNullable<StatusRun["action"]>, string> = { block: "ブロック", challenge: "チャレンジ" };
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -65,24 +66,26 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
         <Stat label="リクエスト" value={formatNumber(t.requests)} size="sm" sub={formatCountChange(t.requests, item.compare_requests)} />
         <Stat label="4xx" value={formatNumber(t.status_4xx)} size="sm" />
         <Stat label="ブロック" value={formatNumber(t.blocked)} size="sm" />
-        <Stat label="チャレンジ（出した数）" value={formatNumber(t.challenged)} size="sm" />
+        <Stat label="チャレンジ" value={formatNumber(t.challenged)} size="sm" />
       </div>
-      <p className="-mt-2 text-sm text-ink-2 tabular-nums">
-        この期間に来たのは {formatDateTime(item.first_seen)}〜{formatDateTime(item.last_seen)}
-      </p>
+      {/* 選んだ期間の中で、最初と最後にリクエストが来た時刻。最後を見れば、今も来ているかがわかる */}
+      <div className="flex flex-wrap gap-x-8 gap-y-3">
+        <Stat label="最初に来た" value={formatDateTime(item.first_seen)} size="sm" />
+        <Stat label="最後に来た" value={formatDateTime(item.last_seen)} size="sm" />
+      </div>
 
       <Block title={hourly ? "1時間ごとの回数" : "1日ごとの回数"}>
         <Bars item={item} hourly={hourly} />
       </Block>
 
       {item.runs.length > 0 && (
-        <Block title="返したステータス（時刻順のまとめ）">
+        <Block title="返したステータス（時刻順）">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>時刻</TableHead>
                 <TableHead>ステータス</TableHead>
-                <TableHead>Cloudflare</TableHead>
+                <TableHead>対応</TableHead>
                 <TableHead className={NUM}>回数</TableHead>
               </TableRow>
             </TableHeader>
@@ -100,7 +103,7 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
             </TableBody>
           </Table>
           <p className="text-xs text-ink-3">
-            チャレンジの後に同じ IP へふつうに返していれば、確認を通ったと見られます。来なくなっていれば、諦めたと見られます。
+            チャレンジの後も 200 が続けば通った、来なくなれば諦めたと見られます。
           </p>
         </Block>
       )}
@@ -111,7 +114,7 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
             <TableHeader>
               <TableRow>
                 <TableHead>ステータス</TableHead>
-                <TableHead>Cloudflare</TableHead>
+                <TableHead>対応</TableHead>
                 <TableHead className={NUM}>回数</TableHead>
               </TableRow>
             </TableHeader>
@@ -129,22 +132,34 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
       )}
 
       {item.agents.length > 0 && (
-        <Block title={item.kind === "page" ? "来た名前（UA）" : "名乗った名前（UA）"}>
-          <ul className="space-y-2">
-            {item.agents.map((a) => (
-              <li key={`${a.name}:${a.verified}`} className="text-sm">
-                <span className="font-medium">{a.name}</span>
-                {a.verified && <span className="ml-2 text-xs text-ink-2">ボット判定: {verifiedLabel(a.verified)}</span>}
-                <span className="ml-2 text-xs text-ink-3 tabular-nums">{formatNumber(a.requests)} 回</span>
-                <div className="break-all text-xs text-ink-3">{a.user_agent || "UA なし"}</div>
-              </li>
-            ))}
-          </ul>
+        <Block title="UA">
+          {/* サイト別の UA の表と同じ形。行を押すと、その UA の中身に移る */}
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead>UA</TableHead>
+                <TableHead className="w-32">ボット判定</TableHead>
+                <TableHead className={`w-20 ${NUM}`}>回数</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {item.agents.map((a) => (
+                <TableRow key={a.key} className={OPEN_ROW} onClick={() => onOpen({ kind: "agent", value: a.key })}>
+                  <TableCell title={a.user_agent || "UA なし"}>
+                    <OpenButton>{a.name}</OpenButton>
+                    <div className="truncate text-xs text-ink-3">{a.user_agent || "—"}</div>
+                  </TableCell>
+                  <TableCell className={a.verified === null ? "text-ink-3" : undefined}>{verifiedLabel(a.verified)}</TableCell>
+                  <TableCell className={NUM}>{formatNumber(a.requests)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </Block>
       )}
 
       {item.ips.length > 0 && (
-        <Block title={item.kind === "page" ? "来た IP（多いもの）" : "この名前で来た IP"}>
+        <Block title="IP">
           <Table>
             <TableHeader>
               <TableRow>
@@ -155,15 +170,9 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
             </TableHeader>
             <TableBody>
               {item.ips.map((ip) => (
-                <TableRow key={ip.ip}>
+                <TableRow key={ip.ip} className={OPEN_ROW} onClick={() => onOpen({ kind: "ip", value: ip.ip })}>
                   <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => onOpen({ kind: "ip", value: ip.ip })}
-                      className="font-medium underline-offset-4 hover:underline focus-visible:underline"
-                    >
-                      {ip.ip}
-                    </button>
+                    <OpenButton>{ip.ip}</OpenButton>
                   </TableCell>
                   <TableCell>{ip.country}</TableCell>
                   <TableCell className={NUM}>{formatNumber(ip.requests)}</TableCell>
@@ -205,7 +214,7 @@ function Content({ item, hourly, onOpen }: { item: AccessItem; hourly: boolean; 
           rel="noopener noreferrer"
           className="inline-block text-sm font-medium underline underline-offset-4"
         >
-          この IP の持ち主を調べる（外のサイトで開く）
+          持ち主を調べる（ipinfo.io で開く）
         </a>
       )}
     </div>
@@ -237,9 +246,9 @@ export function ItemDialog({
           <DialogTitle className="break-all">{item?.title ?? open?.value ?? ""}</DialogTitle>
           <DialogDescription>
             {open?.kind === "agent"
-              ? item
-                ? `名乗っている名前（UA）。ボット判定: ${verifiedLabel(item.verified)}`
-                : "名乗っている名前（UA）"
+              ? item?.verified
+                ? `UA（ボット判定: ${verifiedLabel(item.verified)}）`
+                : "UA"
               : open?.kind === "page"
                 ? "ページ"
                 : "IP アドレス"}

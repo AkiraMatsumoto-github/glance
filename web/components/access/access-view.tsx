@@ -6,22 +6,24 @@ import { AccessBar, type AccessFilter, DEFAULT_ACCESS_FILTER, accessQuery } from
 import { AccessCards } from "@/components/access/access-cards";
 import { AccessChart } from "@/components/access/access-chart";
 import { AgentTable, IpTable, PageTable } from "@/components/access/access-tables";
+import { CrawlerDialog, CrawlerTable } from "@/components/access/crawler-table";
 import { ItemDialog, type OpenItem } from "@/components/access/item-dialog";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
 import { useSiteSelection } from "@/components/site-selection";
-import type { Access, AccessSiteDetail } from "@/lib/types";
+import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
 // 最後に取った結果（URL ごと）。ほかの画面から戻ったときや条件を変えたときに、取り終えるまでの間これを出す
 const lastResults = new Map<string, Access>();
 const lastDetails = new Map<string, AccessSiteDetail>();
+const lastCrawlers = new Map<string, AccessCrawlers>();
 
 const CONTROL = "h-8 rounded-md border border-input bg-surface px-2 text-sm";
 
 // アクセスの画面の中身（docs/01_design/screen_design.md §9）。上で全サイトの様子（カード・推移）を見て、
-// 下で1つのサイトの中身（名前・IP・ページ）を見る。いまはデモ（/api/demo/access）だけ。
+// 下で1つのサイトの内訳（UA・IP・ページ）を見る。いまはデモ（/api/demo/access）だけ。
 // 開いたとき・条件を変えたとき・「更新」を押したときに取る
 export function AccessView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<AccessFilter>(DEFAULT_ACCESS_FILTER);
@@ -33,15 +35,18 @@ export function AccessView({ endpoint }: { endpoint: string }) {
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
   const hasCompare = data?.compare != null;
 
-  // 中身を見るサイト。初めは先頭のサイト
+  // 内訳を見るサイト。初めは先頭のサイト
   const [chosenSite, setChosenSite] = useState<number | null>(null);
   const siteId = chosenSite ?? data?.sites[0]?.site_id ?? null;
   const siteUrl = siteId === null ? null : `${endpoint}/sites/${siteId}`;
   const detail = useCachedData<AccessSiteDetail>(siteUrl && `${siteUrl}?${query}`, lastDetails, refresh);
   const [openItem, setOpenItem] = useState<OpenItem | null>(null);
+  // クローラー（運営会社ごと×全サイト）と、押したクローラーの行
+  const crawlers = useCachedData<AccessCrawlers>(`${endpoint}/crawlers?${query}`, lastCrawlers, refresh);
+  const [openCrawler, setOpenCrawler] = useState<string | null>(null);
 
-  const loading = overview.loading || detail.loading;
-  const error = overview.error ?? detail.error;
+  const loading = overview.loading || detail.loading || crawlers.loading;
+  const error = overview.error ?? detail.error ?? crawlers.error;
 
   return (
     <>
@@ -75,17 +80,21 @@ export function AccessView({ endpoint }: { endpoint: string }) {
                 showTotal={showTotal}
                 onToggleTotal={setShowTotal}
               />
-              <p className="text-xs text-ink-3">回数は、Cloudflare が抜き取った記録からの推計です（正確な件数ではありません）。</p>
+              <p className="text-xs text-ink-3">回数は Cloudflare の抜き取りからの推計です。チャレンジは出した数で、通ったかはわかりません。</p>
             </div>
 
             <AccessChart data={data} sites={selected} colors={colors} showTotal={showTotal} />
 
+            {crawlers.data && (
+              <CrawlerTable data={crawlers.data} colors={colors} hasCompare={hasCompare} onOpen={setOpenCrawler} />
+            )}
+
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <h2 className="text-base font-medium">サイトの中身</h2>
+              <h2 className="text-base font-medium">サイト別</h2>
               <label className="flex items-center gap-2 text-ink-2">
                 <span>サイト</span>
                 <select
-                  aria-label="中身を見るサイト"
+                  aria-label="表示するサイト"
                   className={CONTROL}
                   value={siteId ?? ""}
                   onChange={(e) => {
@@ -111,6 +120,8 @@ export function AccessView({ endpoint }: { endpoint: string }) {
             )}
           </div>
         )}
+
+        <CrawlerDialog endpoint={endpoint} query={query} open={openCrawler} colors={colors} onClose={() => setOpenCrawler(null)} />
 
         {siteUrl && (
           <ItemDialog

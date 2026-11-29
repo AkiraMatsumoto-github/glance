@@ -14,12 +14,12 @@ export const COMPARES: { value: AccessCompare; label: string }[] = [
   { value: "none", label: "比べない" },
 ];
 
-// グラフで切り替える指標。「ボット判定あり」は Cloudflare が本物と確かめたボット、「判定なし」はそれ以外（人と、判定の無いボット）
+// グラフで切り替える指標。「ボット」は Cloudflare が本物と確かめたボット（ボット判定のあるもの）、「判定なし」はそれ以外（人と、判定の無いボット）
 export type AccessMetric = "requests" | "verified_bots" | "others" | "status_4xx" | "status_5xx" | "blocked" | "challenged";
 
 export const ACCESS_METRIC_LABELS: Record<AccessMetric, string> = {
   requests: "すべて",
-  verified_bots: "ボット判定あり",
+  verified_bots: "ボット",
   others: "判定なし",
   status_4xx: "4xx",
   status_5xx: "5xx",

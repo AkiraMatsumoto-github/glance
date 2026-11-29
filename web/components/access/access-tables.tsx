@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 // アクセスの画面の、1つのサイトの表（docs/01_design/screen_design.md §9）。名前（UA）・IP・ページ。
 // 怪しいかどうかは人が判断する（2026-11-29 利用者の決定）ので、印は付けず、並べ替えで目立たせるだけにする。
-// 名前と IP は、押すと中身（時間ごとの回数・返したステータス・ページなど）を出す
+// 行を押すと中身（時間ごとの回数・返したステータス・ページなど）を出す
 
 const NUM = "text-right tabular-nums";
 const LIMIT = 20;
@@ -79,15 +79,13 @@ function OrderSwitch({ order, onChange }: { order: Order; onChange: (o: Order) =
   );
 }
 
-// 押すと中身を出す名前・IP
-function OpenButton({ onClick, children, title }: { onClick: () => void; children: ReactNode; title?: string }) {
+// 押すと中身を開く行。行のどこを押しても開く（2026-11-29 利用者の依頼。名前だけのリンクにしない）。
+// キーボードと読み上げのために、名前のセルにはボタンを置く。ボタンを押すと、行の onClick に伝わって開く
+export const OPEN_ROW = "cursor-pointer hover:bg-hover has-[:focus-visible]:bg-hover";
+
+export function OpenButton({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      className="max-w-full truncate text-left font-medium underline-offset-4 hover:underline focus-visible:underline"
-    >
+    <button type="button" title={title} className="max-w-full truncate text-left font-medium outline-none">
       {children}
     </button>
   );
@@ -122,8 +120,8 @@ export function AgentTable({
   const { shown, more } = useExpand(sortRows(filtered, activeOrder));
   return (
     <Section
-      title="名乗っている名前（UA）"
-      note="同じ名前でも、ボット判定の有無で分ける（判定は、Cloudflare が本物と確かめたボットの種類）"
+      title="UA"
+      note="ブラウザやボットが名乗る名前。本物かどうかはボット判定で見る"
       controls={
         <>
           <Segmented
@@ -140,14 +138,14 @@ export function AgentTable({
       }
     >
       {shown.length === 0 ? (
-        <Empty>{activeOrder === "growth" ? "増えた名前はありません。" : "この期間のリクエストはありません。"}</Empty>
+        <Empty>{activeOrder === "growth" ? "増えた UA はありません。" : "この期間のリクエストはありません。"}</Empty>
       ) : (
         <>
           <Table className="min-w-[860px] table-fixed">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
-                <TableHead>名前（下は UA の全体）</TableHead>
+                <TableHead>UA</TableHead>
                 <TableHead className="w-36">ボット判定</TableHead>
                 <TableHead className={`w-24 ${NUM}`}>リクエスト</TableHead>
                 {hasCompare && <TableHead className={`w-24 ${NUM}`}>前と比べて</TableHead>}
@@ -159,10 +157,10 @@ export function AgentTable({
             </TableHeader>
             <TableBody>
               {shown.map((row, i) => (
-                <TableRow key={row.key}>
+                <TableRow key={row.key} className={OPEN_ROW} onClick={() => onOpen("agent", row.key)}>
                   <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
                   <TableCell title={row.user_agent || "UA なし"}>
-                    <OpenButton onClick={() => onOpen("agent", row.key)}>{row.name}</OpenButton>
+                    <OpenButton>{row.name}</OpenButton>
                     <div className="truncate text-xs text-ink-3">{row.user_agent || "—"}</div>
                   </TableCell>
                   <TableCell className={row.verified === null ? "text-ink-3" : undefined}>{verifiedLabel(row.verified)}</TableCell>
@@ -198,7 +196,7 @@ export function IpTable({
   return (
     <Section
       title="IP アドレス"
-      note="送り元の会社（AWS など）は Free プランでは取れないので、中身から外のサイトで調べる"
+      note="持ち主（AWS など）は、行を開いて調べる"
       controls={hasCompare && <OrderSwitch order={order} onChange={setOrder} />}
     >
       {shown.length === 0 ? (
@@ -213,7 +211,7 @@ export function IpTable({
                 <TableHead className="w-12">国</TableHead>
                 <TableHead className={`w-24 ${NUM}`}>リクエスト</TableHead>
                 {hasCompare && <TableHead className={`w-24 ${NUM}`}>前と比べて</TableHead>}
-                <TableHead>主な名前（UA）</TableHead>
+                <TableHead>主な UA</TableHead>
                 <TableHead className={`w-16 ${NUM}`}>404</TableHead>
                 <TableHead className={`w-20 ${NUM}`}>ブロック</TableHead>
                 <TableHead className={`w-24 ${NUM}`}>チャレンジ</TableHead>
@@ -222,10 +220,10 @@ export function IpTable({
             </TableHeader>
             <TableBody>
               {shown.map((row, i) => (
-                <TableRow key={row.ip}>
+                <TableRow key={row.ip} className={OPEN_ROW} onClick={() => onOpen("ip", row.ip)}>
                   <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
                   <TableCell title={row.ip}>
-                    <OpenButton onClick={() => onOpen("ip", row.ip)}>{row.ip}</OpenButton>
+                    <OpenButton>{row.ip}</OpenButton>
                   </TableCell>
                   <TableCell>{row.country}</TableCell>
                   <TableCell className={NUM}>{formatNumber(row.requests)}</TableCell>
@@ -264,7 +262,7 @@ export function PageTable({ rows, onOpen }: { rows: AccessPageRow[]; onOpen: (ki
   return (
     <Section
       title="ページ"
-      note="無いページを探るアクセス（404）や、本物のページに返した 403 がわかる"
+      note="404 は無いページへのアクセス、403 はブロック・チャレンジ"
       controls={
         <Segmented
           label="並べ方"
@@ -294,10 +292,10 @@ export function PageTable({ rows, onOpen }: { rows: AccessPageRow[]; onOpen: (ki
             </TableHeader>
             <TableBody>
               {shown.map((row, i) => (
-                <TableRow key={row.path}>
+                <TableRow key={row.path} className={OPEN_ROW} onClick={() => onOpen("page", row.path)}>
                   <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
                   <TableCell title={row.path}>
-                    <OpenButton onClick={() => onOpen("page", row.path)}>{row.path}</OpenButton>
+                    <OpenButton>{row.path}</OpenButton>
                   </TableCell>
                   <TableCell className={NUM}>{formatNumber(row.requests)}</TableCell>
                   <Count value={row.status_403} />

@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from glance.access.bots import OTHER_KEY, OTHER_TITLE, crawler_key, demo_matcher, with_bots
 from glance.access.schemas import (
     TOP,
     Access,
+    AccessCrawlers,
     AccessCompare,
     AccessItem,
     AccessPeriod,
@@ -32,12 +34,19 @@ from glance.access.schemas import (
     AccessTotals,
     AgentRow,
     Bucket,
+    CrawlerAgent,
+    CrawlerCounts,
+    CrawlerItem,
+    CrawlerRow,
+    CrawlerSite,
+    CrawlerSiteSeries,
     IpRow,
     ItemAgent,
     ItemIp,
     ItemPage,
     ItemPoint,
     PageRow,
+    SiteRef,
     StatusCount,
     StatusRun,
 )
@@ -104,6 +113,17 @@ AGENTS = [
     Agent("gptbot", "GPTBot/1.3",
           "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.3; +https://openai.com/gptbot",
           "AI Crawler", 0.04, blocked=True, ips=(("198.51.100.33", "US", 0.6),)),
+    Agent("googlebot-image", "Googlebot-Image/1.0", "Googlebot-Image/1.0", "Search Engine Crawler", 0.01, 0.004),
+    Agent("googleother", "GoogleOther", "Mozilla/5.0 (compatible; GoogleOther)", "Search Engine Crawler", 0.006, 0.004),
+    Agent("oai-searchbot", "OAI-SearchBot/1.3",
+          "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.3; +https://openai.com/searchbot",
+          "AI Search", 0.008, 0.002),
+    Agent("chatgpt-user", "ChatGPT-User/1.0",
+          "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
+          "AI Assistant", 0.004),
+    Agent("claude-searchbot", "Claude-SearchBot/1.0",
+          "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)",
+          "AI Search", 0.005, 0.002),
     Agent("claudebot", "ClaudeBot/1.0",
           "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
           "AI Crawler", 0.03, 0.003, ips=(("198.51.100.61", "US", 0.7),)),
@@ -450,15 +470,9 @@ def _pages(site: DemoSite, w: Window, now: datetime) -> dict[str, PageInfo]:
     return pages
 
 
-def demo_access_site(site_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessSiteDetail | None:
-    site = SITE_BY_ID.get(site_id)
-    if site is None:
-        return None
-    w = _window(period, now)
-    before = _shifted(w, PERIOD_SHIFT[period]) if compare == "previous_period" else None
-    actors = [(a, _actor_sum(a, w, now), _actor_sum(a, before, now) if before else ActorHour()) for a in _site_actors(site_id)]
-
-    # 名前（UA）ごと
+def _agent_rows(site: DemoSite, w: Window, before: Window | None, now: datetime) -> list[AgentRow]:
+    """UA ごとの行（多い順、全部）。Radar のボットの一覧で、ボットと運営会社も入れる。"""
+    actors = [(a, _actor_sum(a, w, now), _actor_sum(a, before, now) if before else ActorHour()) for a in _site_actors(site.site_id)]
     agent_counts: dict[str, Counts] = {}
     for agent in AGENTS:
         c = _agent_counts(agent, _share_sum(site, w, agent.share))
@@ -470,13 +484,24 @@ def demo_access_site(site_id: int, period: AccessPeriod, compare: AccessCompare,
         c.compare += before_sum.requests
     agents = [
         AgentRow(
-            key=a.key, name=a.name, user_agent=a.user_agent, verified=a.verified, requests=c.requests,
+            key=a.key, name=a.name, user_agent=a.user_agent, verified=a.verified, bot=None, operator=None, requests=c.requests,
             compare_requests=c.compare if before else None, status_403=c.status_403, status_404=c.status_404,
             blocked=c.blocked, challenged=c.challenged,
         )
         for a in AGENTS
         if (c := agent_counts[a.key]).requests > 0
     ]
+    return with_bots(sorted(agents, key=lambda r: -r.requests), demo_matcher())
+
+
+def demo_access_site(site_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessSiteDetail | None:
+    site = SITE_BY_ID.get(site_id)
+    if site is None:
+        return None
+    w = _window(period, now)
+    before = _shifted(w, PERIOD_SHIFT[period]) if compare == "previous_period" else None
+    actors = [(a, _actor_sum(a, w, now), _actor_sum(a, before, now) if before else ActorHour()) for a in _site_actors(site_id)]
+    agents = _agent_rows(site, w, before, now)
 
     # IP ごと
     ips: list[IpRow] = []
@@ -518,7 +543,7 @@ def demo_access_site(site_id: int, period: AccessPeriod, compare: AccessCompare,
     return AccessSiteDetail(
         site_id=site_id,
         name=site.name,
-        agents=sorted(agents, key=lambda r: -r.requests)[:TOP],
+        agents=agents[:TOP],
         ips=sorted(ips, key=lambda r: -r.requests)[:TOP],
         pages=sorted((r for r in pages if r.requests > 0), key=lambda r: -r.requests)[:TOP],
     )
@@ -574,7 +599,7 @@ def _regular_ip_item(site: DemoSite, agent: Agent, ip: str, country: str, share:
         kind="ip", value=ip, title=f"{ip}（{country}）", verified=None, totals=_totals_of(c, agent.verified is not None),
         compare_requests=_share_sum(site, before, agent.share * share) if before else None,
         first_seen=first, last_seen=last, series=_item_series(w, per_hour), runs=runs,
-        agents=[ItemAgent(name=agent.name, user_agent=agent.user_agent, verified=agent.verified, requests=c.requests)],
+        agents=[ItemAgent(key=agent.key, name=agent.name, user_agent=agent.user_agent, verified=agent.verified, requests=c.requests)],
         ips=[], pages=_spread_pages(c.requests, status), statuses=[],
     )
 
@@ -618,7 +643,7 @@ def _actor_item(actor: Actor, w: Window, before: Window | None, now: datetime) -
         kind="ip", value=actor.ip, title=f"{actor.ip}（{actor.country}）", verified=None, totals=_totals_of(c, False),
         compare_requests=before_requests if before else None, first_seen=first, last_seen=last,
         series=_item_series(w, {h: a.requests for h, a in hours.items()}), runs=runs,
-        agents=[ItemAgent(name=agent.name, user_agent=agent.user_agent, verified=agent.verified, requests=c.requests)],
+        agents=[ItemAgent(key=agent.key, name=agent.name, user_agent=agent.user_agent, verified=agent.verified, requests=c.requests)],
         ips=[], pages=sorted(pages, key=lambda p: -p.requests)[:10], statuses=[],
     )
 
@@ -679,7 +704,7 @@ def _page_item(site: DemoSite, path: str, w: Window, before: Window | None, now:
         challenged=info.count(403, "challenge"),
     )
     agents = [
-        ItemAgent(name=a.name, user_agent=a.user_agent, verified=a.verified, requests=n)
+        ItemAgent(key=key, name=a.name, user_agent=a.user_agent, verified=a.verified, requests=n)
         for key, n in info.agents.items()
         if n and (a := AGENT_BY_KEY[key])
     ]
@@ -716,3 +741,124 @@ def demo_access_item(
             if ip == value:
                 return _regular_ip_item(site, agent, ip, country, share, w, before, now)
     return None
+
+
+# --- クローラー（UA を Radar のボットの一覧で運営会社にまとめたもの）-------------------------------------------
+
+
+def _agent_crawler(agent: Agent) -> str | None:
+    bot = demo_matcher().match(agent.user_agent)
+    return crawler_key(bot.operator if bot else None, agent.verified)
+
+
+def _counts_of(rows: Iterable[AgentRow]) -> CrawlerCounts:
+    rows = list(rows)
+    return CrawlerCounts(
+        requests=sum(r.requests for r in rows),
+        unverified_requests=sum(r.requests for r in rows if r.verified is None),
+        blocked=sum(r.blocked for r in rows),
+        challenged=sum(r.challenged for r in rows),
+    )
+
+
+def _crawler_rows(w: Window, before: Window | None, now: datetime) -> dict[str, dict[int, list[AgentRow]]]:
+    """クローラーの行の印 → サイト → そのサイトの、このクローラーの UA の行。"""
+    groups: dict[str, dict[int, list[AgentRow]]] = {}
+    for site in SITES:
+        for row in _agent_rows(site, w, before, now):
+            key = crawler_key(row.operator, row.verified)
+            if key is not None:
+                groups.setdefault(key, {}).setdefault(site.site_id, []).append(row)
+    return groups
+
+
+def _bot_names(rows: Iterable[AgentRow]) -> list[str]:
+    totals: dict[str, int] = defaultdict(int)
+    for r in rows:
+        totals[r.bot or r.name] += r.requests
+    return [name for name, _ in sorted(totals.items(), key=lambda x: -x[1])]
+
+
+def demo_access_crawlers(period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessCrawlers:
+    w = _window(period, now)
+    before = _shifted(w, PERIOD_SHIFT[period]) if compare == "previous_period" else None
+    rows = []
+    # 比べる期間の数は、比べる期間を今の期間として数え直す（指標ごとに比べるため）
+    previous = _crawler_rows(before, None, now) if before else None
+    for key, by_site in _crawler_rows(w, before, now).items():
+        every = [r for site_rows in by_site.values() for r in site_rows]
+        then = [r for site_rows in (previous or {}).get(key, {}).values() for r in site_rows]
+        rows.append(
+            CrawlerRow(
+                key=key,
+                operator=None if key == OTHER_KEY else key,
+                bots=_bot_names(every),
+                totals=_counts_of(every),
+                compare_totals=_counts_of(then) if previous is not None else None,
+                sites=[CrawlerSite(site_id=s.site_id, **_counts_of(by_site.get(s.site_id, [])).model_dump()) for s in SITES],
+            )
+        )
+    return AccessCrawlers(
+        sites=[SiteRef(site_id=s.site_id, name=s.name) for s in SITES],
+        crawlers=sorted(rows, key=lambda r: (r.key == OTHER_KEY, -r.totals.requests)),
+    )
+
+
+def _crawler_per_hour(site: DemoSite, key: str, w: Window, now: datetime) -> dict[datetime, int]:
+    """サイト×クローラーの1時間ごとの数（UA の行と同じく、1時間ごとに丸めて足す）。"""
+    per_hour: dict[datetime, int] = defaultdict(int)
+    agents = {a.key for a in AGENTS if _agent_crawler(a) == key}
+    for agent in AGENTS:
+        if agent.key in agents and agent.share:
+            for hour, n in _share_per_hour(site, w, agent.share).items():
+                per_hour[hour] += n
+    for actor in _site_actors(site.site_id):
+        if actor.agent in agents:
+            for hour, a in _actor_hours(actor, now).items():
+                if hour in w.hours:
+                    per_hour[hour] += a.requests
+    return per_hour
+
+
+def demo_access_crawler(key: str, period: AccessPeriod, compare: AccessCompare, now: datetime) -> CrawlerItem | None:
+    w = _window(period, now)
+    before = _shifted(w, PERIOD_SHIFT[period]) if compare == "previous_period" else None
+    by_site = _crawler_rows(w, before, now).get(key)
+    if not by_site:
+        return None
+    every = [r for site_rows in by_site.values() for r in site_rows]
+    totals = _counts_of(every)
+    # 返したステータスの内訳。ブロック・チャレンジ・404 と、残りはふつうに返した（200）
+    statuses = {(403, "block"): totals.blocked, (403, "challenge"): totals.challenged,
+                (404, None): sum(r.status_404 for r in every)}
+    statuses[(403, None)] = sum(r.status_403 for r in every) - totals.blocked - totals.challenged
+    statuses[(200, None)] = totals.requests - sum(statuses.values())
+    agents: dict[str, CrawlerAgent] = {}
+    for r in every:
+        a = agents.setdefault(r.key, CrawlerAgent(name=r.name, user_agent=r.user_agent, verified=r.verified, requests=0))
+        a.requests += r.requests
+    sites = []
+    for site in SITES:
+        per_hour = _crawler_per_hour(site, key, w, now)
+        sites.append(
+            CrawlerSiteSeries(
+                site_id=site.site_id,
+                name=site.name,
+                requests=sum(r.requests for r in by_site.get(site.site_id, [])),
+                series=_item_series(w, per_hour),
+                compare_series=_item_series(before, _crawler_per_hour(site, key, before, now)) if before else None,
+            )
+        )
+    return CrawlerItem(
+        key=key,
+        operator=None if key == OTHER_KEY else key,
+        title=OTHER_TITLE if key == OTHER_KEY else key,
+        bots=_bot_names(every),
+        totals=totals,
+        compare_requests=sum(r.compare_requests or 0 for r in every) if before else None,
+        bucket=w.bucket,
+        sites=sites,
+        statuses=sorted((StatusCount(status=st, action=act, count=n) for (st, act), n in statuses.items() if n > 0),
+                        key=lambda r: -r.count),
+        agents=sorted(agents.values(), key=lambda a: -a.requests),
+    )

@@ -61,12 +61,12 @@ export function AccessCards({
         </div>
         <div className="mt-3 flex flex-wrap items-end gap-x-10 gap-y-3">
           <Stat label="リクエスト" value={formatNumber(total.requests)} size="lg" sub={formatCountChange(total.requests, before?.requests)} />
-          <Stat label="ボット判定あり" value={formatShare(now.bots)} size="lg" sub={formatShareChange(now.bots, prev?.bots)} />
-          <Stat label="4xx の割合" value={formatShare(now.s4xx)} size="lg" sub={formatShareChange(now.s4xx, prev?.s4xx)} />
-          <Stat label="5xx の割合" value={formatShare(now.s5xx)} size="lg" sub={formatShareChange(now.s5xx, prev?.s5xx)} />
+          <Stat label="ボット" value={formatShare(now.bots)} size="lg" sub={formatShareChange(now.bots, prev?.bots)} />
+          <Stat label="4xx" value={formatShare(now.s4xx)} size="lg" sub={formatShareChange(now.s4xx, prev?.s4xx)} />
+          <Stat label="5xx" value={formatShare(now.s5xx)} size="lg" sub={formatShareChange(now.s5xx, prev?.s5xx)} />
           <Stat label="ブロック" value={formatNumber(total.blocked)} size="lg" sub={formatCountChange(total.blocked, before?.blocked)} />
           <Stat
-            label="チャレンジ（出した数）"
+            label="チャレンジ"
             value={formatNumber(total.challenged)}
             size="lg"
             sub={formatCountChange(total.challenged, before?.challenged)}
@@ -96,7 +96,7 @@ export function AccessCards({
                   sub={formatCountChange(site.totals.requests, site.compare_totals?.requests)}
                 />
                 <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-ink-3 tabular-nums">
-                  <dt>ボット判定あり</dt>
+                  <dt>ボット</dt>
                   <dd>{formatShare(s.bots)}</dd>
                   <dt>4xx</dt>
                   <dd>{formatShare(s.s4xx)}</dd>

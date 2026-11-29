@@ -63,6 +63,8 @@ class AgentRow(BaseModel):
     name: str  # 短い名前（Googlebot/2.1、Chrome 145 / Windows など）。UA が空なら「（UA なし）」
     user_agent: str  # UA の全体（空なら ""）
     verified: str | None  # Cloudflare が確かめたボットの種類（Search Engine Crawler など）。確かめていなければ None
+    bot: str | None  # Cloudflare Radar のボットの一覧で、UA が合ったボット（GoogleBot など。glance/access/bots.py）
+    operator: str | None  # そのボットの運営会社（Google など）
     requests: int
     compare_requests: int | None  # 比べないときは None。比べる期間に来ていなければ 0
     status_403: int
@@ -113,6 +115,7 @@ class StatusRun(BaseModel):
 
 
 class ItemAgent(BaseModel):
+    key: str  # UA の行の印（AgentRow.key と同じ）。押すと、その UA の中身を聞く
     name: str
     user_agent: str
     verified: str | None
@@ -161,3 +164,68 @@ class AccessItem(BaseModel):
     agents: list[ItemAgent]  # IP のとき名乗った名前、ページのとき来た名前（多い順）
     ips: list[ItemIp]  # 名前・ページのとき、来た IP（多い順）
     pages: list[ItemPage]  # IP・名前のとき（多い順）
+
+
+# --- クローラー（UA を Cloudflare Radar のボットの一覧で運営会社にまとめたもの。glance/access/bots.py）
+
+
+class CrawlerCounts(BaseModel):
+    requests: int
+    unverified_requests: int  # ボット判定の無い分（会社のボットの UA を名乗るのに判定が無い。偽物の疑い）
+    blocked: int
+    challenged: int
+
+
+class CrawlerSite(CrawlerCounts):
+    site_id: int
+
+
+class CrawlerRow(BaseModel):
+    """クローラーの表の1行（GET /api/demo/access/crawlers）。"""
+
+    key: str  # 行の印。運営会社の名前、一覧に無いボットは "other"。中身を聞くとき（…/crawlers/item?key=）に渡す
+    operator: str | None  # None は、ボット判定はあるが Radar の一覧に合わないもの（一覧に無いボット）
+    bots: list[str]  # ボットの名前（多い順）。一覧に無いボットは UA の短い名前
+    totals: CrawlerCounts  # 全サイトの合計
+    compare_totals: CrawlerCounts | None  # 比べる期間の全サイトの合計（指標ごとの「前と比べて」に使う）。比べないときは None
+    sites: list[CrawlerSite]  # 全サイト（サイトの並び順。来ていなければ 0）
+
+
+class SiteRef(BaseModel):
+    site_id: int
+    name: str
+
+
+class AccessCrawlers(BaseModel):
+    sites: list[SiteRef]  # 列の並び
+    crawlers: list[CrawlerRow]  # 多い順。一覧に無いボットは最後
+
+
+class CrawlerSiteSeries(BaseModel):
+    site_id: int
+    name: str
+    requests: int
+    series: list[ItemPoint]  # 期間の全部の区切り
+    compare_series: list[ItemPoint] | None
+
+
+class CrawlerAgent(BaseModel):
+    name: str
+    user_agent: str
+    verified: str | None
+    requests: int  # 全サイトの合計
+
+
+class CrawlerItem(BaseModel):
+    """クローラーの行を押したときの中身（GET /api/demo/access/crawlers/item）。"""
+
+    key: str
+    operator: str | None
+    title: str  # 運営会社の名前、または「一覧に無いボット」
+    bots: list[str]
+    totals: CrawlerCounts
+    compare_requests: int | None
+    bucket: Bucket
+    sites: list[CrawlerSiteSeries]  # サイト×このクローラーの、時間ごとの推移（全サイト）
+    statuses: list[StatusCount]  # 返したステータスの内訳（多い順）
+    agents: list[CrawlerAgent]  # このクローラーの UA（多い順）

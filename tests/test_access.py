@@ -75,6 +75,9 @@ async def test_demo_page_item(client: AsyncClient) -> None:
     probe = await item(client, "page", "/wp-login.php")
     assert [(s["status"], s["action"]) for s in probe["statuses"]] == [(404, None)]
     assert "203.0.113.24" in [i["ip"] for i in probe["ips"]]
+    # 来た UA は、行の印でその UA の中身を開ける
+    key = next(a["key"] for a in probe["agents"] if a["name"] == "python-requests/2.32.3")
+    assert (await item(client, "agent", key))["title"] == "python-requests/2.32.3"
     row = next(p for p in table["pages"] if p["path"] == "/wp-login.php")
     assert (probe["totals"]["requests"], probe["totals"]["status_4xx"]) == (row["requests"], row["status_404"])
     # 本物のページ: ふつうに返した分、GPTBot をブロックした分、チャレンジを出した分
@@ -92,3 +95,71 @@ async def test_demo_item_not_found(client: AsyncClient) -> None:
     assert (await client.get("/api/demo/access/sites/2/item", params={"kind": "agent", "value": "curl"})).status_code == 200
     assert (await client.get(url, params={"kind": "query", "value": "/"})).status_code == 422
     assert (await client.get(url, params={"kind": "ip", "value": ""})).status_code == 422
+
+
+# ── クローラー（Cloudflare Radar のボットの一覧で、UA を運営会社にまとめる。glance/access/bots.py）
+
+
+def test_bot_matcher_uses_the_longest_pattern() -> None:
+    from glance.access.bots import BotMatcher, bots_from_radar
+
+    matcher = BotMatcher(bots_from_radar([
+        {"slug": "google", "name": "GoogleBot", "operator": "Google", "categories": [], "userAgentPatterns": ["Googlebot/"]},
+        {"slug": "images", "name": "Google Images", "operator": "Google", "categories": [], "userAgentPatterns": ["Googlebot-Image"]},
+        {"slug": "ads", "name": "AdSense", "operator": "Google", "categories": [],
+         "userAgentPatterns": ["AppleWebKit/[WEBKIT_VERSION] (KHTML, like Gecko, GoogleAdSenseInfeed)"]},
+        {"slug": "agent", "name": "Agent", "operator": "X", "categories": [], "userAgentPatterns": []},
+    ]))
+    assert matcher.match("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)").name == "GoogleBot"
+    assert matcher.match("Googlebot-Image/1.0").name == "Google Images"
+    # 型の中の [WEBKIT_VERSION] のような印は、何にでも合う
+    assert matcher.match("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko, GoogleAdSenseInfeed) Chrome/1").name == "AdSense"
+    assert matcher.match("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/145.0.0.0 Safari/537.36") is None
+    assert matcher.match("") is None
+
+
+async def test_demo_crawlers_by_operator_and_site(client: AsyncClient) -> None:
+    body = (await client.get("/api/demo/access/crawlers")).json()
+    assert [s["name"] for s in body["sites"]] == SITES
+    crawlers = {c["key"]: c for c in body["crawlers"]}
+    google = crawlers["Google"]
+    # 全サイトの列（サイトの並び順）と合計
+    assert [s["site_id"] for s in google["sites"]] == [1, 2, 3, 4, 5]
+    assert google["totals"]["requests"] == sum(s["requests"] for s in google["sites"])
+    # Googlebot と名乗る偽物（ボット判定なし）は、デモサイト A の Google の「判定なし」に出る
+    assert google["sites"][0]["unverified_requests"] > 0 and google["sites"][1]["unverified_requests"] == 0
+    assert google["bots"][0] == "GoogleBot"
+    assert crawlers["OpenAI"]["totals"]["blocked"] > 0
+    # Radar の一覧に無いが、ボット判定のあるもの（PerplexityBot）は、最後の「一覧に無いボット」
+    assert body["crawlers"][-1]["key"] == "other" and body["crawlers"][-1]["operator"] is None
+    assert "PerplexityBot/1.0" in body["crawlers"][-1]["bots"]
+    # 人のブラウザと道具（判定も一覧も無いもの）は入れない
+    assert not any("Chrome" in b or "python" in b for c in body["crawlers"] for b in c["bots"])
+    # UA の行にも、合ったボットと運営会社が入る
+    site = (await client.get("/api/demo/access/sites/1")).json()
+    row = next(a for a in site["agents"] if a["key"] == "googlebot-unverified")
+    assert (row["bot"], row["operator"], row["verified"]) == ("GoogleBot", "Google", None)
+    # 比べる期間の数は、指標ごとに返す（指標を切り替えても「前と比べて」を出すため）
+    assert google["compare_totals"]["unverified_requests"] < google["totals"]["unverified_requests"]
+    item = (await client.get("/api/demo/access/crawlers/item", params={"key": "Google"})).json()
+    assert google["compare_totals"]["requests"] == item["compare_requests"]
+    none = (await client.get("/api/demo/access/crawlers?compare=none")).json()
+    assert none["crawlers"][0]["compare_totals"] is None
+
+
+async def test_demo_crawler_item(client: AsyncClient) -> None:
+    table = (await client.get("/api/demo/access/crawlers")).json()
+    row = next(c for c in table["crawlers"] if c["key"] == "OpenAI")
+    response = await client.get("/api/demo/access/crawlers/item", params={"key": "OpenAI"})
+    assert response.status_code == 200
+    item = response.json()
+    # サイト×クローラーの、時間ごとの推移（全サイト）。表の数とそろう
+    assert [s["site_id"] for s in item["sites"]] == [1, 2, 3, 4, 5]
+    assert all(len(s["series"]) == 24 for s in item["sites"])
+    assert [sum(p["requests"] for p in s["series"]) for s in item["sites"]] == [s["requests"] for s in row["sites"]]
+    assert item["totals"] == row["totals"]
+    assert (403, "block") in {(s["status"], s["action"]) for s in item["statuses"]}
+    assert item["agents"][0]["name"] == "GPTBot/1.3"
+    other = (await client.get("/api/demo/access/crawlers/item", params={"key": "other"})).json()
+    assert other["title"] == "一覧に無いボット" and other["operator"] is None
+    assert (await client.get("/api/demo/access/crawlers/item", params={"key": "Nobody"})).status_code == 404

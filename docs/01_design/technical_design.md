@@ -135,7 +135,7 @@ glance/
 | `GET /api/seo` | 取り込んだ Search Console・Bing の数字（§6.5） |
 | `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST は今日まだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": bool}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
-| `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
+| `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
 | `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
@@ -320,8 +320,11 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 
 - 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）。ログイン不要で、DB・Cloudflare・利用者のデータには触れない。
 - `GET /api/demo/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
-- `GET /api/demo/access/sites/{id}`: `{"agents", "ips", "pages"}`（多い順に100件まで）。名前の行は、同じ名前でも Cloudflare の確認（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。
+- `GET /api/demo/access/sites/{id}`: `{"agents", "ips", "pages"}`（多い順に100件まで）。UA の行は、同じ UA でもボット判定（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。UA の行の `bot`・`operator` は、Cloudflare Radar のボットの一覧で UA が合ったボットと運営会社（`glance/access/bots.py`。UA に一覧の型が含まれていれば、そのボット。いくつも合えば長い型を使う。型の中の `[CHROME_VERSION]` のような印は何にでも合う）。
 - `GET /api/demo/access/sites/{id}/item?kind=ip|agent|page&value=`: 押した行の中身（`totals`・`compare_requests`・`first_seen`・`last_seen`・`series`・`runs`（IP の、時刻順の返し方のまとめ）・`statuses`（ページの、返したステータスの内訳）・`agents`・`ips`・`pages`）。`value` は IP・名前の行の印・ページのパス。その期間に無ければ 404。表の数と中身の数はそろう（どちらも1時間ごとに丸めて足す）。
+- `GET /api/demo/access/crawlers`: クローラーの表。`{"sites", "crawlers": [{"key", "operator", "bots", "totals", "compare_totals", "sites"}]}`（`compare_totals` は比べる期間の合計。指標ごとに比べるため、全部の数を持つ）。`totals` と `sites[]` は `{"requests", "unverified_requests"（ボット判定の無い分）, "blocked", "challenged"}`。行は運営会社ごと（`key` は運営会社の名前、一覧に無いボットは `other`）、`sites` は全サイト（サイトの並び順。来ていなければ 0）。多い順で、一覧に無いボットは最後。人のブラウザと道具（判定も一覧も無いもの）は入れない。
+- `GET /api/demo/access/crawlers/item?key=`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。無ければ 404。表・中身・推移の数はそろう。
+- デモは、Radar の一覧から使う分だけを写した `glance/access/radar_bots_demo.py` を使う（Cloudflare に触れないため）。本物は、一覧を1日1回 Radar から取って置き、画面を開くたびには取らない（[data_sources.md](data_sources.md) §8）。
 - ダミーは、サイトと時刻（1時間ごと）から決まる。期間は今からさかのぼるので、仕込んだ場面（[screen_design.md](screen_design.md) §9）はいつ開いても期間に入る。
 
 ## 7. 画面（Next.js）

@@ -133,3 +133,8 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
 - **回数は抜き取りからの推計**。LeadHub では、日ごとの集計（`httpRequestsOverviewAdaptiveGroups`）より約1.4倍大きく出た。正確な件数ではなく、多い・少ないの比べ方に使う。
 - **上限**: 5分で300回（利用者ごと）。
 - **IP は個人に結びつきうる情報**。Glance に貯めるなら、プライバシーポリシーに書き足す。
+- **ボットの名前と運営会社**（2026-11-29 に確かめた）: アクセスの数字の API には、ボットの名前・運営会社の項目が無い（分類の `verifiedBotCategory` と UA だけ）。Cloudflare の AI Crawl Control も、無料プランでは UA の文字列でクローラーを見分けている。Glance は、Cloudflare Radar のボットの一覧（BotBase）で UA から引く。
+  - `GET /radar/bots`（1回500件まで。`offset` で続きを取る）。権限は「User Details の読み取り」。全1,612件（2026-11-29）。1件ごとに、名前（`name`）・運営会社（`operator`）・分類（`categories`）・UA の型（`userAgentPatterns`）。
+  - UA の型があるのは854件。型は UA に含まれる文字（`Googlebot/`・`GPTBot`・`bingbot/` など）で、版の番号などは `[CHROME_VERSION]` のような印になっている。
+  - 一覧に無いボットもある（PerplexityBot は無い。Slackbot は型が「Slackbot 1.0」なので、`Slackbot-LinkExpanding` には合わない）。画面では「一覧に無いボット」にまとめる。
+  - 本物を作るときは、一覧を1日1回取って置く（毎回は取らない）。

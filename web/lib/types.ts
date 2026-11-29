@@ -146,6 +146,8 @@ export type AccessAgentRow = {
   name: string;
   user_agent: string;
   verified: string | null;
+  bot: string | null; // Cloudflare Radar のボットの一覧で、UA が合ったボット（GoogleBot など）
+  operator: string | null; // そのボットの運営会社（Google など）
   requests: number;
   compare_requests: number | null;
   status_403: number;
@@ -187,7 +189,43 @@ export type AccessItem = {
   series: { time: string; requests: number }[];
   runs: StatusRun[]; // IP のときだけ
   statuses: { status: number; action: "block" | "challenge" | null; count: number }[]; // ページのときだけ
-  agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
+  agents: { key: string; name: string; user_agent: string; verified: string | null; requests: number }[]; // key で UA の中身を聞く
   ips: { ip: string; country: string; requests: number }[];
   pages: { path: string; status: number; requests: number }[];
+};
+
+// クローラー（UA を Cloudflare Radar のボットの一覧で運営会社にまとめたもの。/api/demo/access/crawlers）。
+// key は運営会社の名前、一覧に無いボット（判定はあるが一覧に合わないもの）は "other"
+export type CrawlerCounts = {
+  requests: number;
+  unverified_requests: number; // ボット判定の無い分（会社のボットの UA を名乗るのに判定が無い。偽物の疑い）
+  blocked: number;
+  challenged: number;
+};
+export type CrawlerRow = {
+  key: string;
+  operator: string | null;
+  bots: string[];
+  totals: CrawlerCounts;
+  compare_totals: CrawlerCounts | null; // 比べる期間の合計（指標ごとの「前と比べて」）。比べないときは null
+  sites: (CrawlerCounts & { site_id: number })[]; // 全サイト（サイトの並び順）
+};
+export type AccessCrawlers = { sites: { site_id: number; name: string }[]; crawlers: CrawlerRow[] };
+export type CrawlerItem = {
+  key: string;
+  operator: string | null;
+  title: string;
+  bots: string[];
+  totals: CrawlerCounts;
+  compare_requests: number | null;
+  bucket: "hour" | "day";
+  sites: {
+    site_id: number;
+    name: string;
+    requests: number;
+    series: { time: string; requests: number }[];
+    compare_series: { time: string; requests: number }[] | null;
+  }[];
+  statuses: { status: number; action: "block" | "challenge" | null; count: number }[];
+  agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
 };
