@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 
 import { Notice } from "@/components/notice";
+import { PolicyLinks } from "@/components/policy";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -31,12 +32,16 @@ function LoginForm() {
   );
 }
 
+// Google の同意画面の設定では、この画面をアプリのホームページにする（docs/01_design/screen_design.md §2）
 export default function LoginPage() {
   return (
-    <main className="flex flex-1 items-center justify-center px-4 py-16">
+    <main className="flex flex-1 flex-col items-center justify-center gap-6 px-4 py-16">
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col items-center gap-6 py-6 text-center">
-          <h1 className="text-2xl font-semibold tracking-tight">Glance</h1>
+          <div className="flex flex-col gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">Glance</h1>
+            <p className="text-ink-2">GA4・Search Console・Bing の数字を、サイトをまたいで1つの画面で見られます。</p>
+          </div>
           <Suspense>
             <LoginForm />
           </Suspense>
@@ -49,6 +54,7 @@ export default function LoginPage() {
           </div>
         </CardContent>
       </Card>
+      <PolicyLinks />
     </main>
   );
 }

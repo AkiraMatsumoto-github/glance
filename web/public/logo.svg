@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- Glance のロゴ（Google の同意画面に出す。120×120 の PNG は logo.png。docs/01_design/screen_design.md §8）。
+       墨色の地に、サイトをまたいで見比べる2本の折れ線。色は design_guideline.md §2 の墨色（ink）・内訳の濃淡の3番目（share-3）・白 -->
+  <rect width="120" height="120" fill="#1c2330"/>
+  <polyline points="24,86 43,79 61,84 79,69 96,72" fill="none" stroke="#a3abb5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="24,72 43,56 61,63 79,40 96,33" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="96" cy="33" r="8" fill="#ffffff"/>
+</svg>

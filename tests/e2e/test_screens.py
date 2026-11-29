@@ -41,6 +41,16 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     assert page.get_by_role("button", name="削除").first.is_disabled()
 
 
+def test_policy_pages(page: Page, base_url: str) -> None:
+    # ログインせずに見られる（Google の同意画面の設定に、この URL とロゴを入れる。screen_design.md §8）
+    page.goto(f"{base_url}/login")
+    page.get_by_role("link", name="プライバシーポリシー").click()
+    expect(page.get_by_role("heading", level=1, name="プライバシーポリシー")).to_be_visible(timeout=20_000)
+    page.get_by_role("contentinfo").get_by_role("link", name="利用規約").click()
+    expect(page.get_by_role("heading", level=1, name="利用規約")).to_be_visible(timeout=20_000)
+    assert page.request.get(f"{base_url}/logo.png").headers["content-type"] == "image/png"
+
+
 def test_link_import_and_seo(page: Page, base_url: str, database_url: str) -> None:
     # ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）
     page.goto(f"{base_url}/login")
