@@ -150,7 +150,7 @@ function SiteSeries({ item, colors }: { item: CrawlerItem; colors: Map<number, s
 function Content({ item, colors }: { item: CrawlerItem; colors: Map<number, string> }) {
   const t = item.totals;
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap gap-x-8 gap-y-3">
         <Stat label="リクエスト" value={formatNumber(t.requests)} size="sm" sub={formatCountChange(t.requests, item.compare_requests)} />
         <Stat label="判定なし" value={formatNumber(t.unverified_requests)} size="sm" />

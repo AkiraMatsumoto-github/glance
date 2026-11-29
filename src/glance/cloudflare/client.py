@@ -1,8 +1,9 @@
 """Cloudflare の API の呼び出しの入口（アクセスの画面。data_sources.md §8、screen_design.md §9）。
 
-認証は API トークン（Authorization: Bearer）。権限は「Account Analytics・Zone・User Details の読み取り」。
+認証は API トークン（Authorization: Bearer。マイプロフィールで作る利用者のトークン）。権限は「アカウント分析・Radar」の読み取り。
 - アクセスの数字: GraphQL Analytics API の httpRequestsAdaptiveGroups（アカウント単位で、ゾーンで絞る）。IP は取らない
-- ドメインの一覧: GET /zones
+- ドメインの一覧: GET /accounts と、アカウント単位の httpRequestsAdaptiveGroups（直近7日の、ゾーンとホスト名ごと）。
+  ゾーンの権限（GET /zones）は使わない（2026-11-29 利用者の決定。新しいトークンの画面で、ゾーンの権限の選び方がわかりにくいため）
 - ボットの一覧: GET /radar/bots（UA から運営会社を引く。glance/access/bots.py）
 回数は Cloudflare の抜き取りからの推計。トークンは URL にもログにも出さない。
 """
@@ -10,7 +11,7 @@
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import httpx
@@ -22,8 +23,9 @@ from glance.http import ERROR_MESSAGE_MAX, TIMEOUT_SECONDS
 
 API_URL = "https://api.cloudflare.com/client/v4"
 GRAPHQL_LIMIT = 10_000  # 1回に返る組み合わせの上限
-ZONES_PER_PAGE = 50  # ドメインの一覧の1ページの件数（Cloudflare の上限）
-MAX_ZONE_PAGES = 50  # ドメインの一覧を読むページの上限（2,500ドメイン）
+ACCOUNTS_PER_PAGE = 50  # アカウントの一覧の1ページの件数
+MAX_ACCOUNT_PAGES = 20  # アカウントの一覧を読むページの上限（1,000アカウント）
+ZONE_LOOKBACK = timedelta(days=7)  # ドメインの一覧に出す、リクエストのあった期間
 RADAR_PAGE = 500  # ボットの一覧は1回500件まで
 MAX_RADAR_PAGES = 20  # ボットの一覧を読むページの上限（1万件。2026-11-29 は1,612件）
 
@@ -43,8 +45,9 @@ class CloudflareUnavailable(Exception):
 @dataclass(frozen=True)
 class Zone:
     id: str
-    name: str  # ドメイン
+    name: str  # ドメイン（いちばんリクエストの多いホスト名。www. は外す）。サイト設定で選ぶ
     account_id: str
+    domains: tuple[str, ...]  # このゾーンで見たホスト名（www. は外す）。紐づけたドメインがこの中にあれば、このゾーン
 
 
 @dataclass(frozen=True)
@@ -71,9 +74,10 @@ class Traffic:
     pages: list[Row] = field(default_factory=list)
     cross: list[Row] = field(default_factory=list)
 
-    def reached(self, top: int) -> bool:
-        """1回に返る件数の上限に達したか（少ないものが欠けている）。UA は GRAPHQL_LIMIT、ページ・UA×ページは top まで。"""
-        return len(self.agents) >= GRAPHQL_LIMIT or len(self.pages) >= top or len(self.cross) >= top
+    def reached_limit(self) -> bool:
+        """Cloudflare が1回に返す件数の上限（GRAPHQL_LIMIT）で切れたか。1日ごとのページ・UA×ページを上位だけ持つのは決まりなので、
+        そこで切れても数えない（2026-11-29。初めは、1日ごとが上位1,000件で切れるたびに記録していた）。"""
+        return any(len(rows) >= GRAPHQL_LIMIT for rows in (self.agents, self.pages, self.cross))
 
 
 class CloudflareClient(Protocol):
@@ -82,7 +86,7 @@ class CloudflareClient(Protocol):
         ...
 
     async def zones(self, token: str) -> list[Zone]:
-        """トークンで見られるドメイン（ゾーン）。"""
+        """トークンで見られるアカウントの、直近7日にリクエストのあったドメイン（ゾーン）。"""
         ...
 
     async def traffic(
@@ -113,6 +117,18 @@ def _query(hourly: bool) -> str:
       count dimensions {{ {when}userAgent verifiedBotCategory clientRequestPath edgeResponseStatus }} }}
   }} }}
 }}"""
+
+
+_ZONES_QUERY = """query ($a: string!, $s: Time!, $e: Time!) {
+  viewer { accounts(filter: {accountTag: $a}) {
+    hosts: httpRequestsAdaptiveGroups(limit: %d, filter: {datetime_geq: $s, datetime_lt: $e}, orderBy: [count_DESC]) {
+      count dimensions { zoneTag clientRequestHTTPHost } }
+  } }
+}""" % GRAPHQL_LIMIT
+
+
+def domain_of(host: str) -> str:
+    return host.lower().removeprefix("www.")
 
 
 def _row(group: dict[str, Any]) -> Row:
@@ -152,28 +168,49 @@ class RealCloudflareClient:
         if (body.get("result") or {}).get("status") != "active":
             raise CloudflareTokenInvalid()
 
-    async def zones(self, token: str) -> list[Zone]:
-        zones: list[Zone] = []
-        for page in range(1, MAX_ZONE_PAGES + 1):
-            body = await self._call(token, "GET", "/zones", params={"per_page": ZONES_PER_PAGE, "page": page})
-            for z in body.get("result") or []:
-                zones.append(Zone(id=z["id"], name=z["name"], account_id=z["account"]["id"]))
+    async def _graphql(self, token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """GraphQL Analytics API に聞き、アカウントの結果（別名ごとの組み合わせ）を返す。"""
+        body = await self._call(token, "POST", "/graphql", json={"query": query, "variables": variables})
+        if body.get("errors"):
+            messages = "; ".join(str(e.get("message", "")) for e in body["errors"])[:ERROR_MESSAGE_MAX]
+            if "limit" in messages.lower() and "rate" in messages.lower():
+                raise CloudflareRateLimited()
+            raise CloudflareUnavailable(messages)
+        return body["data"]["viewer"]["accounts"][0]
+
+    async def _accounts(self, token: str) -> list[str]:
+        ids: list[str] = []
+        for page in range(1, MAX_ACCOUNT_PAGES + 1):
+            body = await self._call(token, "GET", "/accounts", params={"per_page": ACCOUNTS_PER_PAGE, "page": page})
+            ids.extend(a["id"] for a in body.get("result") or [])
             info = body.get("result_info") or {}
             if page >= int(info.get("total_pages") or 1):
                 break
+        return ids
+
+    async def zones(self, token: str) -> list[Zone]:
+        end = datetime.now(UTC)
+        variables = {"s": (end - ZONE_LOOKBACK).isoformat(), "e": end.isoformat()}
+        zones: list[Zone] = []
+        for account_id in await self._accounts(token):
+            groups = (await self._graphql(token, _ZONES_QUERY, {**variables, "a": account_id})).get("hosts") or []
+            # 多い順に並んでいるので、ゾーンごとの最初のホスト名がいちばん多い
+            hosts: dict[str, dict[str, None]] = {}
+            for g in groups:
+                d = g.get("dimensions") or {}
+                if d.get("zoneTag") and d.get("clientRequestHTTPHost"):
+                    hosts.setdefault(d["zoneTag"], {})[domain_of(d["clientRequestHTTPHost"])] = None
+            zones.extend(
+                Zone(id=zone_id, name=next(iter(names)), account_id=account_id, domains=tuple(names))
+                for zone_id, names in hosts.items()
+            )
         return sorted(zones, key=lambda z: z.name)
 
     async def traffic(
         self, token: str, zone: Zone, start: datetime, end: datetime, *, hourly: bool, top: int
     ) -> Traffic:
         variables = {"a": zone.account_id, "z": zone.id, "s": start.isoformat(), "e": end.isoformat(), "n": top}
-        body = await self._call(token, "POST", "/graphql", json={"query": _query(hourly), "variables": variables})
-        if body.get("errors"):
-            messages = "; ".join(str(e.get("message", "")) for e in body["errors"])[:ERROR_MESSAGE_MAX]
-            if "limit" in messages.lower() and "rate" in messages.lower():
-                raise CloudflareRateLimited()
-            raise CloudflareUnavailable(messages)
-        groups = body["data"]["viewer"]["accounts"][0]
+        groups = await self._graphql(token, _query(hourly), variables)
 
         def rows(alias: str) -> list[Row]:
             return [_row(g) for g in groups.get(alias) or []]
@@ -196,7 +233,10 @@ class RealCloudflareClient:
 # 数はドメインと時刻から決まる（同じ時刻なら同じ数）。偽の Googlebot・探り回る道具・ブロックした GPTBot を混ぜる。
 # ボットの一覧は、デモと同じ写し（glance/access/radar_bots_demo.py）
 
-FAKE_ZONES = [Zone(id=f"zone-{pid}", name=demo_domain(name), account_id="account-demo") for pid, name in DEMO_SITES]
+FAKE_ZONES = [
+    Zone(id=f"zone-{pid}", name=demo_domain(name), account_id="account-demo", domains=(demo_domain(name),))
+    for pid, name in DEMO_SITES
+]
 
 _UA = {key: AGENT_BY_KEY[key].user_agent for key in ("chrome-win", "googlebot", "gptbot", "python-requests", "no-ua")}
 _FAKE_AGENTS: Sequence[tuple[str, str, float, int, str]] = (

@@ -149,7 +149,8 @@ class CloudflareSync:
         assert target
         try:
             token = await self._token(site, connection)
-            zone = next((z for z in await self._call(self._client.zones, token) if z.name == target), None)
+            # 紐づけたドメインを、ゾーンのホスト名から探す（いちばん多いホスト名が変わっても見つかる）
+            zone = next((z for z in await self._call(self._client.zones, token) if target in z.domains), None)
             if zone is None:
                 raise RuntimeError("このトークンで見られないドメインです。サイト設定で Cloudflare を紐づけ直してください")
         except Exception as e:  # noqa: BLE001 ログに残して、ほかのサイトは続ける
@@ -184,7 +185,7 @@ class CloudflareSync:
     # --- Radar のボットの一覧 -------------------------------------------------------------------
 
     async def _refresh_radar(self, site: Site, target: str, token: str) -> Outcome | None:
-        """前に試してから（取れても取れなくても）1日たっていれば取り直す。トークンに User Details の権限が無くても、
+        """前に試してから（取れても取れなくても）1日たっていれば取り直す。トークンに Radar の権限が無くても、
         失敗を試すのは1日1回にする。試した時刻は取得ログの radar_bots（どのサイトのものでも）。"""
         async with self._radar:
             started_at = self._now  # 次に試すかを、この取り込みの「今」と比べるため
@@ -244,7 +245,7 @@ class CloudflareSync:
                 traffic = await self._call(
                     self._client.traffic, token, zone, at, part_end, hourly=grain.name == "hour", top=grain.top
                 )
-                limited = limited or traffic.reached(grain.top)
+                limited = limited or traffic.reached_limit()
                 slots = [at + i * grain.unit for i in range(round((part_end - at) / grain.unit))]
                 rows += await self._store(site.id, target, grain.name, traffic, slots, default_at=at)
                 at = part_end

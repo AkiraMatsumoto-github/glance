@@ -200,7 +200,8 @@ type KeyLink = {
     addKey: string; // 新しいキーを追加
     saveKey: string; // キーを保存
     target: string; // 紐づけ先（サイト・ドメイン）
-    help: string; // キーの作り方
+    steps: string[]; // キーの作り方（相手のサイトの画面での手順）
+    note: string; // 保存したキーの扱い
   };
 };
 
@@ -220,7 +221,8 @@ const BING: KeyLink = {
     addKey: "新しいキーを追加",
     saveKey: "キーを保存",
     target: "サイト",
-    help: "キーは Bing Webmaster Tools の「設定」→「API アクセス」で発行します。キーは画面に出さず、末尾4文字だけを出します。入れ直すと、そのキーを使う全サイトに効きます。",
+    steps: ["Bing Webmaster Tools の「設定」→「API アクセス」を開く", "「API キー」を作り、出たキーを上の欄に貼る"],
+    note: "保存したキーは、末尾4文字だけを出します。「入れ直す」で替えると、そのキーを使う全サイトに効きます。",
   },
 };
 
@@ -241,9 +243,12 @@ const CLOUDFLARE: KeyLink = {
     addKey: "新しいトークンを追加",
     saveKey: "トークンを保存",
     target: "ドメイン",
-    help:
-      "トークンは Cloudflare の「マイプロフィール」→「API トークン」で作ります。権限は「アカウント → Account Analytics → 読み取り」「ゾーン → Zone → 読み取り」「ユーザー → User Details → 読み取り」の3つ。" +
-      "トークンは画面に出さず、末尾4文字だけを出します。入れ直すと、そのトークンを使う全サイトに効きます。",
+    steps: [
+      "Cloudflare で、右上の人の印 →「マイプロフィール」→「API トークン」→「トークンを作成」→ カスタムトークンを始める",
+      "「分析とログ」の「アカウント分析」と「Radar」の「読み取り」に印を付ける",
+      "トークンを作り、出たトークンを上の欄に貼る（表示は1回だけ）",
+    ],
+    note: "トークンは Cloudflare のアカウントごとに1つ作ります。ドメインの一覧には、直近7日にリクエストのあったドメインが出ます。保存したトークンは、末尾4文字だけを出します。「入れ直す」で替えると、そのトークンを使う全サイトに効きます。",
   },
 };
 
@@ -438,7 +443,15 @@ function KeyPicker({
           )}
         </li>
       </ul>
-      <p className="text-xs text-ink-3">{words.help}</p>
+      <div className="space-y-1 text-xs text-ink-3">
+        <p>{words.key}の作り方</p>
+        <ol className="list-decimal space-y-0.5 pl-5">
+          {words.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <p>{words.note}</p>
+      </div>
     </fieldset>
   );
 }

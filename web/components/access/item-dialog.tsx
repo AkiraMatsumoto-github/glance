@@ -26,7 +26,8 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-// 時間ごとの回数の小さな棒。値は読み上げ用に、いちばん多い区切りを文で添える
+// 時間ごとの回数の小さな棒。区切りごとに薄い枠を敷き、0 の区切りも空いた枠として見せる（棒を詰めない。2026-11-29 利用者の指摘）。
+// 値は読み上げ用に、いちばん多い区切りを文で添える
 function Bars({ item, bucket }: { item: AccessItem; bucket: AccessBucket }) {
   const max = Math.max(1, ...item.series.map((p) => p.requests));
   const peak = item.series.reduce((a, b) => (b.requests > a.requests ? b : a), item.series[0]);
@@ -34,14 +35,18 @@ function Bars({ item, bucket }: { item: AccessItem; bucket: AccessBucket }) {
   const label = peak ? `いちばん多いのは ${slot(peak.time)} の ${formatNumber(peak.requests)} 回` : "リクエストなし";
   return (
     <div>
-      <div className="flex h-16 items-end gap-px" role="img" aria-label={label}>
+      <div className="flex h-16 gap-1" role="img" aria-label={label}>
         {item.series.map((p) => (
           <div
             key={p.time}
-            className="min-w-0 flex-1 rounded-t-sm bg-ink-3"
-            style={{ height: `${Math.max(p.requests ? 4 : 0, (p.requests / max) * 100)}%` }}
+            className="flex min-w-0 flex-1 items-end rounded-t-sm bg-hover"
             title={`${slot(p.time)}　${formatNumber(p.requests)} 回`}
-          />
+          >
+            <div
+              className="w-full rounded-t-sm bg-ink-3"
+              style={{ height: `${Math.max(p.requests ? 4 : 0, (p.requests / max) * 100)}%` }}
+            />
+          </div>
         ))}
       </div>
       {item.series.length > 0 && (
@@ -58,7 +63,7 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBuc
   const t = item.totals;
   const { slot, unit } = bucketFormat(bucket);
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap gap-x-8 gap-y-3">
         <Stat label="リクエスト" value={formatNumber(t.requests)} size="sm" sub={formatCountChange(t.requests, item.compare_requests)} />
         <Stat label="4xx" value={formatNumber(t.status_4xx)} size="sm" />
@@ -118,7 +123,7 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBuc
             <TableBody>
               {item.pages.map((p) => (
                 <TableRow key={`${p.path}:${p.status}`}>
-                  <TableCell className="break-all">{p.path}</TableCell>
+                  <TableCell className="whitespace-normal break-all">{p.path}</TableCell>
                   <TableCell className="tabular-nums">{p.status}</TableCell>
                   <TableCell className={NUM}>{formatNumber(p.requests)}</TableCell>
                 </TableRow>

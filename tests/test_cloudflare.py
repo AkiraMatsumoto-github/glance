@@ -3,7 +3,6 @@
 
 import asyncio
 import json
-from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -15,6 +14,7 @@ from httpx import AsyncClient
 from glance.access.bots import NO_UA, OTHER_KEY, crawler_key, short_name
 from glance.access.radar_bots_demo import RADAR_BOTS
 from glance.access.service import access_crawler, access_crawlers, access_item, access_overview, access_site
+from glance.cloudflare import client as cloudflare_client
 from glance.cloudflare.client import (
     CloudflareRateLimited,
     CloudflareTokenInvalid,
@@ -231,8 +231,9 @@ class FailingOnce(FakeCloudflareClient):
 async def test_hourly_notes_when_the_limit_is_reached(
     app: FastAPI, logged_in: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 1回に返る件数の上限まで返ったら、欠けがあると取得ログに残す（取り込みは成功のまま）
-    monkeypatch.setattr(cf, "HOURLY", replace(cf.HOURLY, top=3))
+    # Cloudflare が1回に返す上限まで返ったら、欠けがあると取得ログに残す（取り込みは成功のまま）。
+    # 1日ごとのページを上位だけ持つのは決まりなので、そこで切れても残さない（ダミーは、24時間ぶんの UA が144件、1日は6件）
+    monkeypatch.setattr(cloudflare_client, "GRAPHQL_LIMIT", 100)
     await linked_site(logged_in)
     outcomes = {o.table: o for o in await make_syncer(app, NOW).run({"cloudflare"})}
     assert outcomes["cf_hour"].error is None and outcomes["cf_hour"].note == cf.LIMIT_NOTE
@@ -320,7 +321,7 @@ async def test_relinking_during_sync_does_not_keep_old_numbers(app: FastAPI, log
 
 
 class NoRadar(FakeCloudflareClient):
-    """トークンに User Details の権限が無い（ボットの一覧だけ取れない）。"""
+    """トークンに Radar の権限が無い（ボットの一覧だけ取れない）。"""
 
     async def radar_bots(self, token: str) -> list[dict[str, Any]]:
         raise CloudflareTokenInvalid()
@@ -519,11 +520,21 @@ async def test_real_cloudflare_client() -> None:
         if request.url.path.endswith("/user/tokens/verify"):
             return httpx.Response(200, json={"result": {"status": "active"}})
         if request.url.path.endswith("/zones"):
+            raise AssertionError("ゾーンの権限（GET /zones）は使わない")
+        if request.url.path.endswith("/accounts"):
             page = int(request.url.params["page"])
-            zone = {"id": f"z{page}", "name": f"site{page}.example", "account": {"id": "acc"}}
-            return httpx.Response(200, json={"result": [zone], "result_info": {"total_pages": 2}})
+            return httpx.Response(200, json={"result": [{"id": f"acc{page}"}], "result_info": {"total_pages": 2}})
         if request.url.path.endswith("/graphql"):
             body = json.loads(request.content)
+            if "hosts:" in body["query"]:
+                # ドメインの一覧: アカウントごとに、直近7日のゾーンとホスト名（多い順）
+                n = body["variables"]["a"][-1]
+                hosts = [
+                    {"count": 90, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"www.site{n}.example"}},
+                    {"count": 40, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"site{n}.example"}},
+                    {"count": 5, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"api.site{n}.example"}},
+                ]
+                return httpx.Response(200, json={"data": {"viewer": {"accounts": [{"hosts": hosts}]}}})
             assert body["variables"]["n"] == 10 and "datetimeHour" in body["query"]
             group = {"count": 5, "dimensions": {"datetimeHour": "2026-11-20T06:00:00Z", "userAgent": "curl/8", "verifiedBotCategory": "",
                                                  "edgeResponseStatus": 404, "securityAction": "unknown"}}
@@ -533,7 +544,9 @@ async def test_real_cloudflare_client() -> None:
     client = RealCloudflareClient(transport=httpx.MockTransport(handler))
     await client.verify("good")
     zones = await client.zones("good")
-    assert [z.name for z in zones] == ["site1.example", "site2.example"]
+    # 名前はいちばん多いホスト名（www. を外す）。紐づけたドメインは、ゾーンのホスト名のどれかで探す
+    assert [(z.id, z.name, z.account_id) for z in zones] == [("z1", "site1.example", "acc1"), ("z2", "site2.example", "acc2")]
+    assert zones[0].domains == ("site1.example", "api.site1.example")
     traffic = await client.traffic("good", zones[0], NOW, NOW + timedelta(hours=24), hourly=True, top=10)
     [row] = traffic.agents
     assert (row.count, row.at, row.user_agent, row.status) == (5, datetime(2026, 11, 20, 15, tzinfo=JST), "curl/8", 404)
