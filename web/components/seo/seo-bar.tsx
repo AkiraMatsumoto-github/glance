@@ -1,5 +1,7 @@
 "use client";
 
+import { LoaderCircle } from "lucide-react";
+
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { countDays, formatDate, formatRange } from "@/lib/format";
@@ -56,12 +58,14 @@ export function SeoBar({
   onChange,
   data,
   loading,
+  syncing = false,
   onReload,
 }: {
   filter: SeoFilter;
   onChange: (next: Partial<SeoFilter>) => void;
   data: Seo | null; // いま出している数字（期間といつまでのデータかを出す）
   loading: boolean;
+  syncing?: boolean; // 画面を開いたときの取り込みが動いているか（デモでは出さない）
   onReload: () => void;
 }) {
   function choosePeriod(period: SeoPeriodName) {
@@ -133,6 +137,13 @@ export function SeoBar({
       </div>
       {/* いつまでのデータかは「更新」の隣に置く（リアルタイムの「◯ に取得」と同じ位置） */}
       <div className="flex items-center gap-3 justify-self-end [grid-area:refresh]">
+        {/* 取り込み中は、いつまでのデータかの前に出す。終わると、画面が数字を読み直す（screen_design.md §7） */}
+        {syncing && (
+          <span className="flex items-center gap-1.5 whitespace-nowrap text-ink-3" role="status">
+            <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+            取り込み中…
+          </span>
+        )}
         {dataUntil && <span className="text-ink-3 max-sm:hidden">{dataUntil}</span>}
         <Button onClick={onReload} disabled={loading}>
           {loading ? "取得中…" : "更新"}

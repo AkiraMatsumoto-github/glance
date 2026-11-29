@@ -56,9 +56,10 @@ async def linked_site(client: AsyncClient) -> dict:
 
 @pytest.fixture(autouse=True)
 def short_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
-    # テストでは、初めの取り込みを2ヶ月前の月初からにし（本物は16ヶ月）、上限に当たったときに待たない。
-    # 最初の月（9月）は整理しない月になるので、10月を整理の確かめに使う
-    monkeypatch.setattr(gsc, "BACKFILL_MONTHS", 2)
+    # テストでは、初めの取り込みを2ヶ月前の月初からにし（本物は3ヶ月）、取れる最初の月も2ヶ月前にする（本物は16ヶ月）。
+    # 上限に当たったときに待たない。最初の月（9月）は整理しない月になるので、10月を整理の確かめに使う
+    monkeypatch.setattr(gsc, "FIRST_MONTHS", 2)
+    monkeypatch.setattr(gsc, "MAX_MONTHS", 2)
     monkeypatch.setattr(gsc, "GSC_BACKOFF_SECONDS", 0)
 
 
@@ -208,6 +209,44 @@ async def test_sync_resumes_after_empty_period(app: FastAPI, google: NoDataUntil
     await syncer(app).run({"gsc"})
     # 取り終えた日（昨日）の3日前から続ける。数字が無くても最初からは取り直さない
     assert min(google.asked) == TODAY - timedelta(days=4)
+
+
+class CountingDays(FakeGoogleClient):
+    """gsc_site の表で、どの日を頼んだかを数える。"""
+
+    def __init__(self) -> None:
+        super().__init__(latency=(0, 0))
+        self.days: list[date] = []
+
+    async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+        if dimensions == ["date", "country", "device"]:
+            self.days.append(start)
+        return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
+
+
+@pytest.mark.parametrize("google", [CountingDays()])
+async def test_sync_months_fills_only_missing_past_days(
+    app: FastAPI, google: CountingDays, logged_in: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gsc, "MAX_MONTHS", 3)
+    await linked_site(logged_in)
+    await syncer(app).run({"gsc"})  # 初めは2ヶ月前の月初（9月1日）から
+    assert db_query(database_url, "SELECT min(date) FROM gsc_site") == [(date(2026, 9, 1),)]
+    db_query(database_url, "DELETE FROM gsc_site WHERE date = '2026-09-10'")  # 途中が欠けた日
+    google.days.clear()
+
+    # 過去分（コマンドの --months）: 3ヶ月前の月初（8月1日）から、数字の無い日と、ふだんの直近の分だけを取る
+    past = Syncer(
+        app.state.sessionmaker, app.state.google_factory, app.state.bing_client, app.state.cipher, TODAY,
+        sitemap_fetcher=FakeSitemapFetcher(), allowed_emails=app.state.settings.allowed_email_list, gsc_months=3,
+    )
+    assert all(o.error is None for o in await past.run({"gsc"}))
+    august = [date(2026, 8, 1) + timedelta(days=i) for i in range(31)]
+    recent = [TODAY - timedelta(days=3) + timedelta(days=i) for i in range(4)]
+    assert google.days == [*august, date(2026, 9, 10), *recent]
+    assert db_query(database_url, "SELECT min(date), count(DISTINCT date) FROM gsc_site") == [
+        (date(2026, 8, 1), (TODAY - date(2026, 8, 1)).days + 1)
+    ]
 
 
 # --- GET /api/seo ----------------------------------------------------------------------------
@@ -549,3 +588,73 @@ async def test_sync_skips_users_and_keys_that_are_not_allowed(
     assert outcomes and all("顧客のものではありません" in (o.error or "") for o in outcomes)
     assert db_query(database_url, "SELECT count(*) FROM gsc_site") == [(0,)]
     assert db_query(database_url, "SELECT count(*) FROM bing_site_daily") == [(0,)]
+
+
+# ── 画面を開いたときの取り込み（POST /api/sync・GET /api/sync。glance/sync/auto.py）
+
+
+def _synced(database_url: str) -> dict[str, int]:
+    """取得ログの数（ソースごと）。"""
+    return dict(db_query(database_url, "SELECT source, count(*) FROM sync_runs GROUP BY source"))
+
+
+async def test_open_syncs_once_a_day(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    site = await add_site(logged_in, "900000001", "sc-domain:logishift.example")
+    response = await logged_in.post("/api/sync", json={})
+    assert response.status_code == 200 and response.json() == {"running": True}
+    await app.state.auto_sync.wait()
+    assert (await logged_in.get("/api/sync")).json() == {"running": False}
+    first = _synced(database_url)
+    assert set(first) == {"gsc"}
+    assert db_query(database_url, "SELECT count(*) > 0 FROM gsc_site") == [(True,)]
+
+    # 同じ日に開き直しても、取り直さない
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+    await app.state.auto_sync.wait()
+    assert _synced(database_url) == first
+
+    # その日に新しく紐づけたもの（Bing）は、次に開いたときに取る。取り終えた Search Console は取り直さない
+    key = (await logged_in.post("/api/bing/keys", json={"name": "k", "key": "good-key-1234"})).json()
+    linked = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": "https://www.logishift.example/"})
+    assert linked.status_code == 204
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    await app.state.auto_sync.wait()
+    after = _synced(database_url)
+    assert after["gsc"] == first["gsc"] and after["bing"] > 0
+
+
+async def test_open_counts_failures_as_done(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    await add_site(logged_in, "900000001", "sc-domain:logishift.example")
+    # 紐づけた人がいない（失敗する）紐づけも、その日は取り直さない（同じ失敗で何度も呼ばない）
+    db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    await app.state.auto_sync.wait()
+    assert db_query(database_url, "SELECT bool_and(NOT ok) FROM sync_runs") == [(True,)]
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+
+
+async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    # ほかの顧客のサイト（Search Console を紐づけ済み）は取らない
+    other = other_tenant(database_url)
+    [(other_site,)] = db_query(
+        database_url,
+        "INSERT INTO sites (tenant_id, name, sort_order, timezone) VALUES (%s, '別の顧客のサイト', 1, 'Asia/Tokyo') RETURNING id",
+        (other,),
+    )
+    db_query(
+        database_url,
+        "INSERT INTO connections (site_id, source, auth_method, target) VALUES (%s, 'gsc', 'google', 'sc-domain:other.example')",
+        (other_site,),
+    )
+    # 自分のサイトに紐づけが無ければ、何も始めない
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": False}
+    await add_site(logged_in, "900000001", "sc-domain:logishift.example")
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": True}
+    await app.state.auto_sync.wait()
+    assert db_query(database_url, "SELECT count(*) FROM sync_runs WHERE site_id = %s", (other_site,)) == [(0,)]
+    assert _synced(database_url)["gsc"] > 0
+
+
+async def test_open_sync_requires_login(client: AsyncClient) -> None:
+    assert (await client.post("/api/sync", json={})).status_code == 401
+    assert (await client.get("/api/sync")).status_code == 401

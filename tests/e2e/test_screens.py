@@ -1,17 +1,6 @@
 """画面の主な流れを、ブラウザで確かめる（GLANCE_E2E=1 のときだけ。tests/e2e/conftest.py）。"""
 
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
-
 from playwright.sync_api import Page, expect
-
-from glance.bing.client import FakeBingClient
-from glance.db.session import create_engine, create_sessionmaker
-from glance.google.fake import FakeGoogleClient
-from glance.sync.runner import Syncer
-from glance.sync.sitemap import FakeSitemapFetcher
-from tests.conftest import EMAIL
 
 
 def _idle(page: Page) -> None:
@@ -51,7 +40,7 @@ def test_policy_pages(page: Page, base_url: str) -> None:
     assert page.request.get(f"{base_url}/logo.png").headers["content-type"] == "image/png"
 
 
-def test_link_import_and_seo(page: Page, base_url: str, database_url: str) -> None:
+def test_link_import_and_seo(page: Page, base_url: str) -> None:
     # ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）
     page.goto(f"{base_url}/login")
     page.get_by_text("Google でログイン").click()
@@ -77,31 +66,11 @@ def test_link_import_and_seo(page: Page, base_url: str, database_url: str) -> No
     expect(dialog).to_be_hidden(timeout=20_000)
     expect(row.get_by_text("連携あり")).to_have_count(2)
 
-    # 取り込む（コマンドと同じ処理）。ダミーの Google・Bing・サイトマップ
-    async def sync() -> None:
-        engine = create_engine(database_url)
-        try:
-            syncer = Syncer(
-                create_sessionmaker(engine),
-                lambda _user: FakeGoogleClient(latency=(0, 0)),
-                FakeBingClient(),
-                None,
-                date.today(),
-                sitemap_fetcher=FakeSitemapFetcher(),
-                allowed_emails=[EMAIL],
-            )
-            outcomes = await syncer.run({"gsc"})
-            assert all(o.error is None for o in outcomes), outcomes
-        finally:
-            await engine.dispose()
-
-    # ブラウザ（Playwright）が動かしている処理の流れとは別のスレッドで動かす
-    with ThreadPoolExecutor(1) as pool:
-        pool.submit(asyncio.run, sync()).result()
-
-    # SEO: 連携したサイトの数字と、インデックスの表
+    # SEO: 画面を開くと、紐づけたサイトを裏で取り込み（ダミーの Google・Bing・サイトマップ）、終わると数字が出る
     page.get_by_role("navigation").get_by_role("link", name="SEO").click()
-    expect(page.get_by_text("までのデータ").first).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("取り込み中…")).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("までのデータ").first).to_be_visible(timeout=40_000)
+    expect(page.get_by_text("取り込み中…")).to_have_count(0)
     _idle(page)
     expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
     index = page.locator("section").filter(has=page.get_by_role("heading", name="インデックス", exact=True))

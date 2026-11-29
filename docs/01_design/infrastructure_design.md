@@ -81,6 +81,7 @@ Glance の DB は数GB 規模になる（[database_design.md](database_design.md
   - 公開ステータスは「本番」にする。「テスト」のままだと、Gmail アカウントの更新トークンが7日で切れ、毎週ログインし直すことになる。
   - Google の審査は外販の前まで受けない。それまでは「確認されていないアプリ」という警告が出るが、自分で使う分には先に進める。審査前は利用者100人まで。
   - 「本番」にするには、ブランディングの画面に、ロゴ・ホームページ・プライバシーポリシー・利用規約・承認済みドメインを入れておく必要がある（2026-11-29 に分かった）。どれも Glance の中に置く: ロゴ `web/public/logo.png`、ホームページ `https://glance.crosia.jp/login`、プライバシーポリシー `/privacy`、利用規約 `/terms`、承認済みドメイン `crosia.jp`（[screen_design.md](screen_design.md) §2・§8）。
+    ロゴを入れると Google がブランドの確認を行い、ホームページのドメインの持ち主かを見る。そのため、crosia.jp の所有を、GCP のプロジェクトのオーナーの Google アカウントで Search Console に確かめておく（DNS の TXT レコード。手順は [vps_setup.md](../../deploy/vps_setup.md) §8.2）。
 - **GCP プロジェクト**: OAuth クライアントは、LogiShift とは別の GCP プロジェクトに作った（2026-11-26 利用者が設定済み。最初は LogiShift のプロジェクトの予定だったが変えた）。プロジェクトの ID は git に書かない。
   - 同意画面は、手元で試す間は「テスト」で、自分をテストユーザーに入れている。VPS に出すときに「本番」に切り替え、本番のリダイレクト URI を足す。
   - 外販の前に、Google の審査をこのプロジェクトで受ける。
@@ -112,4 +113,4 @@ Glance の DB は数GB 規模になる（[database_design.md](database_design.md
 
 ## 8. 未決事項
 
-- なし（バックアップは取らないことにした（§7）。日次バッチは systemd のタイマーで動かす（[technical_design.md](technical_design.md) §8））
+- なし（バックアップは取らないことにした（§7）。取り込みは、画面を開いたときに API の中で動かす（2026-11-29。[technical_design.md](technical_design.md) §6.5・§8））

@@ -49,8 +49,9 @@
   - GSC: 列は GA4 と分ける。追加のときに、GA4 のウェブのデータストリームと同じドメインのサイトを選んでおき、ログインしたアカウントが見られるサイトの一覧から選び直せる（`webmasters.readonly` はログインのときにもらい済み）。Search Console API を GCP で有効にする（人がやる）
   - Bing: API キーを入れ、そのキーで見られる Bing のサイトから選ぶ。キーは顧客ごとに複数持て、名前で選ぶ（暗号化して `bing_keys` に入れる。OAuth は外販の準備のとき）
 - [x] 日次の取り込み（`uv run python -m glance.sync`。毎回「取得済みの最終日の3日前」から今日までを取り直す。取得ログ。失敗したら次回はそこから続ける。2026-11-27。[technical_design.md](technical_design.md) §6.5）
-  - VPS に出すまでは手元でコマンドを打って動かす。毎日でなくても、間があいた分はまとめて取るので抜けは埋まる。Bing は日次が約8ヶ月・ページ別が約34週しかさかのぼれない（2026-11-27 に取った範囲）ので、少なくとも数週間に1回は動かす
-- [x] 過去分の取り込み（GSC は16ヶ月前まで、Bing は API が返す範囲。初めて取るときに自動で取る。2026-11-27 に手元で取った）
+  - 毎日でなくても、間があいた分はまとめて取るので抜けは埋まる。Bing は日次が約8ヶ月・ページ別が約34週しかさかのぼれない（2026-11-27 に取った範囲）ので、少なくとも数週間に1回は取り込む
+- [x] 画面を開いたときの取り込み（2026-11-29 利用者の決定。毎日のタイマーの代わり）。ログイン中に画面を開くと、今日まだの紐づけを API が裏で取り込み、SEO の画面は終わったら読み直す（`POST /api/sync`・`GET /api/sync`。[technical_design.md](technical_design.md) §6.5）。コマンドは、手で取りたいときに使う
+- [x] 過去分の取り込み（GSC は16ヶ月前まで、Bing は API が返す範囲。2026-11-27 に手元で取った）。2026-11-29 から、GSC は初めて取るときは3ヶ月前の月初からにし、それより前はコマンドの `--months` で取る（利用者の決定）
 - [x] GSC のクエリの整理（翌月8日以降に、その月の表示回数が10回未満のクエリを消す。取り込みの後に行う）
 - DB のバックアップは取らない（2026-11-28 利用者の決定。[infrastructure_design.md](infrastructure_design.md) §7）。DB が消えると、Bing の過去分と16ヶ月より前の GSC は戻らない
 - [x] インデックスの目安（サイトマップの URL と並べる。Google は検索に出たページ、Bing はインデックス数。2026-11-28。[screen_design.md](screen_design.md) §7）
@@ -115,7 +116,7 @@
 - [x] 反映の仕組みを作る（2026-11-28。VPS ではまだ動かしていない。手元で、書き出し → ビルド → Python の環境 → マイグレーション → 起動までを同じ形で通した）
   - `scripts/deploy_prod.sh`（手元で人が実行する。コミットを書き出して画面をビルドし、VPS へ送る）
   - VPS 側のリリースの流れ（`deploy/release.sh`。展開 → uv で環境 → `alembic upgrade head` → `current` の付け替え → 再起動 → 確かめる）
-  - systemd のユニット（`glance-api`・`glance-cloudflared`・毎日の取り込みの `glance-sync` とタイマー）
+  - systemd のユニット（`glance-api`・`glance-cloudflared`。毎日の取り込みのユニットとタイマーも作ったが、2026-11-29 に画面を開いたときの取り込みに変えて消した）
   - 開設の手順書（[deploy/vps_setup.md](../../deploy/vps_setup.md)。下の「人がやる」作業の手順と、手元の DB の写し方）
 - [ ] VPS を整える（人がやる。手順は [deploy/vps_setup.md](../../deploy/vps_setup.md) §1〜§6）
   - Linux ユーザー `glance`、置き場所 `/srv/glance`
@@ -135,8 +136,8 @@
 
 | いつまでに | 決めること | 書いてある所 |
 |---|---|---|
-| 2番目 | 手元でのバッチの動かし方（今はコマンドを打つ形。WSL の cron で自動にするかは、使ってみて決める） | — |
-| VPS に出すとき | 日次バッチの動かし方 → systemd のタイマーで毎日動かす（2026-11-28 決定） | [technical_design.md](technical_design.md) §8 |
+| 2番目 | 手元でのバッチの動かし方 → 画面を開いたときに取り込む（2026-11-29 決定。手元も VPS も同じ） | [technical_design.md](technical_design.md) §6.5 |
+| VPS に出すとき | 日次バッチの動かし方 → 画面を開いたときに API が取り込む（2026-11-29 決定。2026-11-28 に決めた systemd のタイマーはやめた） | [technical_design.md](technical_design.md) §6.5・§8 |
 | 3番目 | チャネルの対応表に日付を持たせるか、対応表の更新の仕方 | [database_design.md](database_design.md) §9 |
 | 5番目 | Gemini のモデルと接続先 | [overview.md](overview.md) §8 |
 | 5番目 | 全体サマリーと会話の細部（期間、変化の件数、示唆の数、AI に渡す行数の上限、打ち手の候補） | [ai_query_design.md](ai_query_design.md) §10 |

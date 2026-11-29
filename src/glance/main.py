@@ -3,6 +3,8 @@
 起動: uv run uvicorn glance.main:create_app --factory --host 127.0.0.1 --port 8101
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -25,6 +27,8 @@ from glance.realtime.service import SITE_TIMEOUT_SECONDS
 from glance.seo.routes import router as seo_router
 from glance.sites.links import router as links_router
 from glance.sites.routes import router as sites_router
+from glance.sync.auto import create_auto_sync
+from glance.sync.auto import router as sync_router
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # 書き込みの本文の上限。本文はログインの確認より先に読まれるので、ログインしていない人の大きな本文を断る
@@ -70,7 +74,13 @@ def create_app(
     settings.check()
     quiet_secret_logs()
 
-    app = FastAPI(title="Glance", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        # 止めるときに、画面を開いたときの取り込みが動いていれば止める
+        await app.state.auto_sync.close()
+
+    app = FastAPI(title="Glance", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     engine = create_engine(settings.database_url.get_secret_value())
     app.state.settings = settings
     app.state.engine = engine
@@ -82,6 +92,8 @@ def create_app(
     app.state.realtime_timeout = realtime_timeout
     # Bing は API キーで呼ぶ（利用者ごとのクライアントは要らない）。フェイクモードではダミー
     app.state.bing_client = bing_client or (FakeBingClient() if settings.fake_google else RealBingClient())
+    # 画面を開いたときの取り込み（glance/sync/auto.py）
+    app.state.auto_sync = create_auto_sync(app)
 
     app.add_exception_handler(AppError, app_error_handler)
 
@@ -118,6 +130,7 @@ def create_app(
     app.include_router(bing_router)
     app.include_router(realtime_router)
     app.include_router(seo_router)
+    app.include_router(sync_router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     async def api_not_found(path: str) -> JSONResponse:

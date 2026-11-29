@@ -2,6 +2,9 @@
 
 export type Me = { email: string };
 
+// 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の取り込みが動いているか
+export type SyncStatus = { running: boolean };
+
 // Search Console・Bing の紐づけ先と、Bing で使うキー。紐づけていないものは null
 export type SiteLinks = { gsc_site_url: string | null; bing_site_url: string | null; bing_key_id: number | null };
 

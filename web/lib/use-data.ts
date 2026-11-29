@@ -34,18 +34,19 @@ export function useData<T>(url: string | null, reload = 0) {
 // 画面の数字を取る。開いたとき・url が変わったとき・reload() で取る。取り終えるまでは前の数字を出したままにする
 // （条件を続けて変えたときは、最後の条件の結果だけを出す）。
 // cache は最後に取った結果（url ごと）。ほかの画面から戻ったときに、取り終えるまでの間これを出す
-// （ブラウザのメモリだけ。読み込み直すと消える）。本物とデモで url が違うので、数字は混ざらない
-export function useCachedData<T>(url: string | null, cache: Map<string, T>) {
+// （ブラウザのメモリだけ。読み込み直すと消える）。本物とデモで url が違うので、数字は混ざらない。
+// refresh は、画面の外の出来事で取り直したいとき（取り込みが終わったときなど）に増やす
+export function useCachedData<T>(url: string | null, cache: Map<string, T>, refresh = 0) {
   const [data, setData] = useState<T | null>(() => (url === null ? null : (cache.get(url) ?? null)));
   const [error, setError] = useState<string | null>(null);
   // 「更新」を押した回数。同じ条件でも取り直すため、取る条件の印に入れる
   const [reloads, setReloads] = useState(0);
   const [done, setDone] = useState<string | null>(null);
-  const request = url === null ? null : `${url}#${reloads}`;
+  const request = url === null ? null : `${url}#${reloads}#${refresh}`;
 
   useEffect(() => {
     if (url === null) return;
-    const key = `${url}#${reloads}`;
+    const key = `${url}#${reloads}#${refresh}`;
     let cancelled = false;
     api<T>(url).then(
       (result) => {
@@ -64,7 +65,7 @@ export function useCachedData<T>(url: string | null, cache: Map<string, T>) {
     return () => {
       cancelled = true;
     };
-  }, [url, reloads, cache]);
+  }, [url, reloads, refresh, cache]);
 
   return { data, error, loading: request !== null && request !== done, reload: () => setReloads((n) => n + 1) };
 }

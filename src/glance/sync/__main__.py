@@ -3,8 +3,10 @@
     uv run python -m glance.sync              # 紐づけた全サイトの GSC と Bing
     uv run python -m glance.sync --source bing
     uv run python -m glance.sync --site 1 --site 3
+    uv run python -m glance.sync --months 16  # Search Console の過去分（16ヶ月前の月初から、まだ数字の無い日）
 
-接続先と鍵は .env（GLANCE_DATABASE_URL・GLANCE_TOKEN_KEY など）から読む。VPS に出すまでは手元で動かす。
+ふだんは、ログイン中に画面を開いたときに API が取り込む（glance/sync/auto.py）。このコマンドは、手で取りたいとき・
+様子を見たいときに使う（表・期間・行数・成否を1行ずつ出す）。接続先と鍵は .env（GLANCE_DATABASE_URL・GLANCE_TOKEN_KEY など）から読む。
 """
 
 import argparse
@@ -20,6 +22,7 @@ from glance.db.session import create_engine, create_sessionmaker
 from glance.google.factory import default_google_factory
 from glance.logs import quiet_secret_logs
 from glance.sync.common import Outcome
+from glance.sync.gsc import MAX_MONTHS
 from glance.sync.runner import Syncer
 from glance.sync.sitemap import FakeSitemapFetcher, HttpSitemapFetcher
 
@@ -36,6 +39,13 @@ async def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m glance.sync", description="Search Console・Bing の数字を取り込む")
     parser.add_argument("--source", choices=["gsc", "bing", "all"], default="all", help="取るソース（既定は両方）")
     parser.add_argument("--site", type=int, action="append", help="サイト ID（何度でも。省略すると紐づけた全サイト）")
+    parser.add_argument(
+        "--months",
+        type=int,
+        choices=range(1, MAX_MONTHS + 1),
+        metavar=f"1〜{MAX_MONTHS}",
+        help="Search Console の過去分を取る。その月数前の月初から、まだ数字の無い日も取る（ふだんは初回が3ヶ月前から）",
+    )
     args = parser.parse_args(argv)
 
     settings = Settings()  # type: ignore[call-arg]
@@ -52,6 +62,7 @@ async def main(argv: list[str]) -> int:
         today=datetime.now(JST).date(),
         sitemap_fetcher=FakeSitemapFetcher() if settings.fake_google else HttpSitemapFetcher(),
         allowed_emails=settings.allowed_email_list,
+        gsc_months=args.months,
         report=_print,
     )
     sources = {"gsc", "bing"} if args.source == "all" else {args.source}

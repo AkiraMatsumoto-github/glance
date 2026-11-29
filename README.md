@@ -1,15 +1,30 @@
 # glance
 
-GA4・Search Console・Bing のデータを日次で取り込み、管理コンソールで AI に質問すると集計結果をグラフ・表で返す分析ツール。最初は LogiShift で使い、将来は外販する。
+GA4・Search Console・Bing のデータを取り込み、管理コンソールで AI に質問すると集計結果をグラフ・表で返す分析ツール（AI の部分はまだ作っていない）。最初は LogiShift で使い、将来は外販する。
+
+## いまできること
+
+[roadmap.md](docs/01_design/roadmap.md) §1。
+
+- リアルタイム（`/`）: Google でログインし、GA4 のリアルタイムの数字を出す
+- SEO（`/seo`）: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ）。
+  取り込みは、ログイン中に画面を開いたときに API が裏で行う（連携ごとに1日1回。新しいサイトは3ヶ月前の月初から。[technical_design.md](docs/01_design/technical_design.md) §6.5）
+- サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing の連携
+- デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
+- プライバシーポリシー（`/privacy`）・利用規約（`/terms`）: Google の同意画面の設定に入れるページ（[screen_design.md](docs/01_design/screen_design.md) §8）。
+  取り込むもの・使い道・保存のしかたを変えたら、プライバシーポリシーも直す
+
+## 本番
+
+- **URL**: https://glance.crosia.jp （ログイン）、https://glance.crosia.jp/demo （ログイン不要のデモ）
+- **動いている所**: LeadHub と同じ VPS。`glance-api`（API と画面。取り込みもこの中で動く）、`glance-cloudflared`（Glance 用の Cloudflare Tunnel）、Glance 用の DB のコンテナ `glance-db`（[technical_design.md](docs/01_design/technical_design.md) §8、[infrastructure_design.md](docs/01_design/infrastructure_design.md)）
+- **出し方**: main に push してから、手元で `scripts/deploy_prod.sh`（手元の `.env` に `GLANCE_PROD_SSH` を書いておく）。最初の開設は [deploy/vps_setup.md](deploy/vps_setup.md)
+- **ふだんの運用**（ログ・取り込み・ログインできる人・鍵の入れ替え・戻し方）: [deploy/vps_setup.md](deploy/vps_setup.md) §11〜§13
+- **ログイン**: 中に入れるのは、VPS の `/etc/glance/glance.env` の `GLANCE_ALLOWED_EMAILS` に書いた人だけ。Google の審査は受けていないので、同意画面の前に「このアプリは Google で確認されていません」と出る（「詳細」→「glance.crosia.jp（安全ではないページ）に移動」で進む）。審査を受けるまで、同意できるのは100人まで（[infrastructure_design.md](docs/01_design/infrastructure_design.md) §5）
 
 ## 手元で動かす
 
-今できているのは次のとおり（[roadmap.md](docs/01_design/roadmap.md) §1）。Google・Bing を使わずにダミーの数字で動かすこともできる（フェイクモード。[technical_design.md](docs/01_design/technical_design.md) §11）。
-
-- リアルタイム: Google でログインし、GA4 のリアルタイムの数字を出す
-- SEO: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ）
-- サイト設定: GA4 のプロパティの追加と、Search Console・Bing の連携
-- デモ: ログインせずに、ダミーの数字で上の画面を見る（`/demo`）
+Google・Bing を使わずに、ダミーの数字で動かすこともできる（フェイクモード。[technical_design.md](docs/01_design/technical_design.md) §11）。
 
 1. `.env.example` を `.env` に写し、値を入れる。
    - `GLANCE_DB_PASSWORD`: 手元で決めた長いランダムな文字列
@@ -34,11 +49,13 @@ GA4・Search Console・Bing のデータを日次で取り込み、管理コン�
    ```
 
 4. http://localhost:3100 を開き、「Google でログイン」→「サイト設定」で GA4 のプロパティを追加 →「リアルタイム」。
-5. Search Console・Bing の数字を見るときは、「サイト設定」で連携してから取り込む（VPS に出すまでは手元で、数週間に1回は動かす。Bing は古い日から消えていくため）。
+5. Search Console・Bing の数字を見るときは、「サイト設定」で連携する。ログイン中に画面を開くと、API が裏で取り込む（連携ごとに1日1回。SEO の画面に「取り込み中…」が出て、終わると数字が出る）。
+   手で取りたいとき・様子を見たいときは、取り込みのコマンドも使える（表・期間・行数・成否を1行ずつ出す）:
 
    ```bash
    uv run python -m glance.sync                 # 連携した全サイトの Search Console と Bing
    uv run python -m glance.sync --source bing   # Bing だけ（--site <サイト ID> で絞れる）
+   uv run python -m glance.sync --months 16     # Search Console の過去分（初回は3ヶ月前からなので、それより前が要るとき）
    ```
 
 **暗号化の鍵を入れ替えたとき**: `GLANCE_TOKEN_KEY` を「新しい鍵,古い鍵」にしてから `uv run python -m glance.rekey`。`--check` で 0件になったら古い鍵を外す（手順は technical_design.md §5）
@@ -48,8 +65,6 @@ GA4・Search Console・Bing のデータを日次で取り込み、管理コン�
 **画面の自動テスト**（ブラウザで動かす。ふだんの `uv run pytest` では飛ばす）: `cd web && npm run build` で画面を書き出してから、`GLANCE_E2E=1 uv run pytest tests/e2e`。ブラウザは `uv run playwright install chromium` で入れる（別の場所のものを使うときは `GLANCE_E2E_CHROMIUM` に実行ファイルのパス）
 
 **本番と同じ形で見る**: `cd web && npm run build` で `web/out` に書き出すと、API（8101）が画面も出す。http://127.0.0.1:8101 を開く。
-
-**本番（VPS）に出す**: 最初の1回は [deploy/vps_setup.md](deploy/vps_setup.md) の手順。その後は、main に push してから `scripts/deploy_prod.sh`（手元の `.env` に `GLANCE_PROD_SSH` を書いておく）
 
 ## テストの決まり
 
@@ -94,3 +109,4 @@ CI は使わず、直した人（Claude も含む）が手で流す。
 | [docs/01_design/technical_design.md](docs/01_design/technical_design.md) | 技術構成（ライブラリ、ログインの手順、API、反映の手順） |
 | [docs/01_design/screen_design.md](docs/01_design/screen_design.md) | 画面設計 |
 | [docs/01_design/design_guideline.md](docs/01_design/design_guideline.md) | デザインガイドライン（色、文字、グラフの描き方） |
+| [deploy/vps_setup.md](deploy/vps_setup.md) | VPS の開設手順（Cloudflare・Google の設定を含む）と、ふだんの運用 |

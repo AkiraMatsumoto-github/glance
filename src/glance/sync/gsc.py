@@ -1,8 +1,9 @@
 """Search Console の取り込み（data_sources.md §1・§3・§6、database_design.md §4）。
 
-- 表ごとに「取得済みの最終日の3日前」から今日までを、1日ずつ取り直して上書きする。初めては16ヶ月前から。
+- 表ごとに「取得済みの最終日の3日前」から今日までを、1日ずつ取り直して上書きする。初めては3ヶ月前の月初から。
   1日分は、消してから入れ直す（取り直しで消えた行も消える）。途中で失敗したら、その表はそこで止める
   （次回は、取得済みの最終日から続ける）。少ないクエリは、月の数字が確定した後（翌月8日以降）に整理する。
+- 過去分: months を渡すと（コマンドの --months）、その月数前の月初から、まだ数字の無い日も取る（16ヶ月前まで）。
 - サイトマップ: Search Console に登録したサイトマップを読み、載っている URL（パス）を入れ替える（インデックスの目安に使う）。
 """
 
@@ -22,7 +23,8 @@ from glance.sync.common import CHUNK, Outcome, SyncLog, error_text
 from glance.sync.sitemap import SitemapFetcher, sitemap_paths
 from glance.sync.values import country_code, device, page_path
 
-BACKFILL_MONTHS = 16  # GSC は16ヶ月前まで（data_sources.md §6）
+FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。過去分はコマンドの --months で取る）
+MAX_MONTHS = 16  # GSC は16ヶ月前まで（data_sources.md §6）
 OVERLAP_DAYS = 3  # 直近は確定していないので、取得済みの最終日の3日前から取り直す（data_sources.md §1）
 ROW_LIMIT = 25_000  # 1回の取得の上限。これを超える日は startRow で続きを取る
 # GSC の上限は、利用者ごとに1分1,200回。同時に呼ぶのは3つまでにし、上限に当たったら待ってやり直す
@@ -50,6 +52,11 @@ def months_ago(day: date, months: int) -> date:
 
 def _next_month(month: date) -> date:
     return months_ago(month, -1)
+
+
+def _span(first: date, last: date) -> list[date]:
+    """first から last までの日（last が前なら空）。"""
+    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
 
 # --- 1行をそろえる ---------------------------------------------------------------------------
@@ -102,10 +109,12 @@ class GscSync:
         google_factory: GoogleFactory,
         sitemap_fetcher: SitemapFetcher,
         allowed_emails: list[str],
+        months: int | None = None,
     ) -> None:
         self._sessions = sessions
         self._log = log
         self._today = today
+        self._months = months  # 過去分を取るとき、何ヶ月前の月初から取るか（None ならふだんの取り込み）
         self._google_factory = google_factory
         self._sitemaps = sitemap_fetcher
         self._allowed_emails = {e.lower() for e in allowed_emails}
@@ -147,7 +156,7 @@ class GscSync:
 
         まだ数字が1日もなければ（サイトを始める前の期間など）、前回までに取り終えた日から続ける。
         """
-        backfill = months_ago(self._today, BACKFILL_MONTHS)
+        backfill = months_ago(self._today, FIRST_MONTHS)
         async with self._sessions() as db:
             latest = await db.scalar(select(func.max(model.date)).where(model.site_id == site_id))
             if latest is None:
@@ -156,18 +165,36 @@ class GscSync:
                 )
         return backfill if latest is None else max(backfill, latest - timedelta(days=OVERLAP_DAYS))
 
+    async def _days(self, site_id: int, model: GscModel, table: str) -> list[date]:
+        """取る日（古い順）。ふだんは _start から今日まで。過去分を取るときは、months ヶ月前の月初から
+        _start の前の日までのうち、まだ数字の無い日も足す（取得済みの日は取り直さない）。"""
+        start = await self._start(site_id, model, table)
+        days = _span(start, self._today)
+        if self._months is None:
+            return days
+        oldest = months_ago(self._today, min(self._months, MAX_MONTHS))
+        async with self._sessions() as db:
+            have = set(
+                await db.scalars(
+                    select(model.date).where(model.site_id == site_id, model.date >= oldest, model.date < start).distinct()
+                )
+            )
+        return [d for d in _span(oldest, start - timedelta(days=1)) if d not in have] + days
+
     async def _table(self, site: Site, target: str, client: GoogleClient, table: str) -> Outcome:
         model, dims = GSC_TABLES[table]
         started_at = datetime.now(UTC)
-        start = await self._start(site.id, model, table)
-        day, rows, error = start, 0, None
+        days = await self._days(site.id, model, table)
+        fetched: list[date] = []
+        rows, error = 0, None
         try:
-            while day <= self._today:
+            for day in days:
                 rows += await self._day(site.id, target, client, model, dims, day)
-                day += timedelta(days=1)
+                fetched.append(day)
         except Exception as e:  # noqa: BLE001 ここで止め、次回は取得済みの最終日から続ける
             error = error_text(e)
-        end = day - timedelta(days=1) if day > start else None
+        start = days[0] if days else None
+        end = fetched[-1] if fetched else None
         return await self._log.write(
             site, "gsc", table, target=target, started_at=started_at, start=start, end=end, rows=rows, error=error
         )
@@ -201,12 +228,12 @@ class GscSync:
     async def _clean_queries(self, site: Site, target: str, start: date, end: date) -> Outcome:
         """月の数字が確定した後（翌月8日以降）に、その月の表示回数が10回未満のクエリを、クエリ表から消す。
 
-        今回取った月と、まだ整理していない月が対象。取れる最初の月（16ヶ月前）は、Search Console に月の途中から
+        今回取った月と、まだ整理していない月が対象。取れる最初の月（16ヶ月前。過去分を取ったとき）は、Search Console に月の途中から
         しか残っておらず月の数字がそろわないので整理しない。サイト全体の数字は gsc_site から出すので影響しない。
         月ごとに、取得ログに整理した月と消した行数を残す。
         """
         started_at = datetime.now(UTC)
-        oldest = months_ago(self._today, BACKFILL_MONTHS)
+        oldest = months_ago(self._today, MAX_MONTHS)
         async with self._sessions() as db:
             done = set(
                 await db.scalars(

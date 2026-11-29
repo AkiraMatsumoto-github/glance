@@ -107,6 +107,7 @@ async def app(database_url: str, google: GoogleClient, bing: BingClient) -> Asyn
         make_settings(database_url), google_factory=lambda _user: google, realtime_timeout=0.5, bing_client=bing
     )
     yield application
+    await application.state.auto_sync.close()  # 画面を開いたときの取り込みが残っていれば止める
     await application.state.engine.dispose()
 
 

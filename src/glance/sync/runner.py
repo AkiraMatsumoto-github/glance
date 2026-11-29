@@ -1,6 +1,7 @@
 """Search Console・Bing の取り込み（data_sources.md §1・§3・§4・§6、database_design.md §4・§5）。
 
-コマンドは python -m glance.sync（glance/sync/__main__.py）。紐づけたサイトだけを取る。
+ふだんは、ログイン中に画面を開いたときに API が裏で動かす（glance/sync/auto.py）。手で動かすときは
+python -m glance.sync（glance/sync/__main__.py）。紐づけたサイトだけを取る。
 取り方は、Search Console が glance/sync/gsc.py、Bing が glance/sync/bing.py。
 取得ごとに取得ログ（sync_runs）を残す（glance/sync/common.py）。
 """
@@ -33,13 +34,15 @@ class Syncer:
         *,
         sitemap_fetcher: SitemapFetcher,
         allowed_emails: list[str],
+        gsc_months: int | None = None,
         report: Callable[[Outcome], None] = lambda _o: None,
     ) -> None:
         self._sessions = sessionmaker
         self._report = report
         log = SyncLog(sessionmaker, report)
         self._sources = {
-            "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails),
+            # gsc_months: Search Console の過去分を、その月数前の月初から取る（コマンドの --months。gsc.py）
+            "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, gsc_months),
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
         }
 

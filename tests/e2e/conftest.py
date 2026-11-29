@@ -21,6 +21,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import Browser, Page, sync_playwright
 
+from glance.google.fake import FakeGoogleClient
 from glance.main import create_app
 from tests.conftest import clean_database, make_settings
 
@@ -54,7 +55,9 @@ def base_url(database_url: str) -> Iterator[str]:
     clean_database(database_url)
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
-    app = create_app(make_settings(database_url, static_dir=str(WEB_OUT), public_url=url))
+    # 取り込みは、画面を開いたときに API の中で動く。ダミーの Google の待ち時間を0にして、初回の3ヶ月分をすぐ取り終える
+    fake = FakeGoogleClient(latency=(0, 0))
+    app = create_app(make_settings(database_url, static_dir=str(WEB_OUT), public_url=url), google_factory=lambda _user: fake)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

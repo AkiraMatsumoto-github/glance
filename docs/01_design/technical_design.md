@@ -60,7 +60,7 @@ glance/
 │   ├── realtime/       # リアルタイムの取得とサイト横断のまとめ
 │   ├── sites/          # サイト設定（routes.py）、Search Console・Bing の紐づけ（links.py）、Search Console のサイトの選び方（gsc.py）、顧客のサイトの取り出し（common.py）、デモ（demo.py）
 │   ├── seo/            # SEO の画面の集計（service.py）、応答の形（schemas.py）、期間（periods.py）、デモ（demo.py）
-│   ├── sync/           # 取り込み（python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、取得ログは common.py。sitemap.py・values.py）
+│   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、取得ログは common.py。sitemap.py・values.py）
 │   └── db/             # テーブルの定義、接続
 ├── migrations/         # Alembic
 ├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・sites と共通の部品）、lib/（API・データの取り方・型・書式・SEO の計算）
@@ -133,6 +133,7 @@ glance/
 | `GET /api/realtime` | 全サイトのリアルタイムを取る（§6.1） |
 | `GET /api/demo/realtime` | デモ用のダミーの数字（§6.2）。ログイン不要 |
 | `GET /api/seo` | 取り込んだ Search Console・Bing の数字（§6.5） |
+| `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST は今日まだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": bool}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
 | `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
@@ -263,18 +264,35 @@ glance/
 
 **手元・テスト**: フェイクモードでは、Search Console のサイトの一覧とデータストリームはダミー（`glance/google/fake.py`）、Bing は `FakeBingClient`（「bad」で始まるキーを使えないキーとする）。フェイクモードでも Bing のキーを保存するには `GLANCE_TOKEN_KEY` が要る。
 
-### 6.5 取り込み（`python -m glance.sync`）と `GET /api/seo`
+### 6.5 取り込み（画面を開いたとき・`python -m glance.sync`）と `GET /api/seo`
 
-**取り込みのコマンド**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`。VPS に出すまでは手元で打つ。[roadmap.md](roadmap.md) §3.1）
+**画面を開いたときの取り込み**（`glance/sync/auto.py`。2026-11-29 利用者の決定。毎日のタイマーはやめた）
+
+- ログイン後の画面（リアルタイム・SEO・サイト設定）を開くたび（画面を移るたびも）、画面が `POST /api/sync` を呼ぶ（[screen_design.md](screen_design.md) §1）。
+- API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`）ごとに、今日（日本時間）その紐づけ先（`target`）の取得ログがあるかを見る。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに `{"running": true}` を返す。
+  - 1日に何回開いても、紐づけごとに1回だけ。失敗した回も数える（同じ失敗で何度も API を呼ばない。翌日にやり直す）。
+  - 新しく紐づけたもの・紐づけ先を変えたものは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）。
+  - 顧客ごとに、動かす取り込みは1つまで（取り込み中に頼まれたら、新しく始めずに `true` を返す）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
+- `GET /api/sync` は、その顧客の取り込みが動いているか。SEO の画面は、取り込み中のあいだ10秒ごとに聞き、終わったら数字を読み直す。
+- 失敗は API のログ（`journalctl -u glance-api`）に「取り込みに失敗」として出し、取得ログにも残す。
+- API を再起動する（デプロイする）と、動いている取り込みは止まる。止まった分は、取得ログのある紐づけは翌日、無い紐づけは次に開いたときに、続きから取る。
+- 長く画面を開かないと取り込まない。Bing は取れる範囲が古い日から消えていくので、数週間に1回は開く。
+
+**取り込みのコマンド**（手で取りたいとき・表ごとの結果を見たいとき。画面からの取り込みと重ねて動かさない）
 
 ```
 uv run python -m glance.sync                 # 紐づけた全サイトの GSC と Bing
 uv run python -m glance.sync --source bing   # Bing だけ（gsc も選べる）
 uv run python -m glance.sync --site 1        # サイトを絞る（何度でも）
+uv run python -m glance.sync --months 16     # Search Console の過去分（16ヶ月前の月初から。1〜16）
 ```
 
-- 接続先と鍵は `.env` から読む（API と同じ）。GSC は、紐づけた利用者の更新トークンで呼ぶ。Bing は、紐づけたキーで呼ぶ。
-- **GSC**: 表（`gsc_site`・`gsc_page`・`gsc_query_page`）ごとに、取得済みの最終日の3日前から今日まで、1日ずつ取る。初めては16ヶ月前の月初から。1日分は消してから入れ直す。1回の取得は2.5万行までで、超える日は続きを取る。途中で失敗したら、その表はそこで止める（次回は取得済みの最終日から続ける。数字が1日もない期間（サイトを始める前など）は、前回までに取り終えた日から続ける）。サイトと表は並べて取るが、Search Console を同時に呼ぶのは3つまでにする（上限は利用者ごとに1分1,200回）。上限に当たったら（429、または 403 の `rateLimitExceeded` など）、15秒・30秒・60秒…と待って5回までやり直す。失敗したときは、API が返したエラーの文を取得ログに残す。
+- **過去分（`--months N`）**: Search Console は、N ヶ月前の月初から、まだ数字の無い日も取る（取得済みの日は取り直さない。ふだんの「最終日の3日前から今日まで」も一緒に取る）。途中で失敗したら、もう一度打てば欠けた日から取る。Bing は毎回、取れる範囲を全部取るので関係ない。
+
+**取り込みの処理**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`。画面を開いたときもコマンドも同じ）
+
+- コマンドは、接続先と鍵を `.env` から読む（API と同じ）。GSC は、紐づけた利用者の更新トークンで呼ぶ。Bing は、紐づけたキーで呼ぶ。
+- **GSC**: 表（`gsc_site`・`gsc_page`・`gsc_query_page`）ごとに、取得済みの最終日の3日前から今日まで、1日ずつ取る。初めては3ヶ月前の月初から（2026-11-29 利用者の決定。16ヶ月分だと、サイトを足したときの取り込みに数分かかるため）。1日分は消してから入れ直す。1回の取得は2.5万行までで、超える日は続きを取る。途中で失敗したら、その表はそこで止める（次回は取得済みの最終日から続ける。数字が1日もない期間（サイトを始める前など）は、前回までに取り終えた日から続ける）。サイトと表は並べて取るが、Search Console を同時に呼ぶのは3つまでにする（上限は利用者ごとに1分1,200回）。上限に当たったら（429、または 403 の `rateLimitExceeded` など）、15秒・30秒・60秒…と待って5回までやり直す。失敗したときは、API が返したエラーの文を取得ログに残す。
 - **GSC のクエリの整理**: 取り込みの後に、翌月8日を過ぎた月のうち、今回取った月とまだ整理していない月について、その月の表示回数が10回未満のクエリを `gsc_query_page` から消す。整理した月は取得ログ（`gsc_query_cleanup`）に残す。クエリ表の取り込みが途中で失敗した回は整理しない（月の数字がそろっていないため。次回、取り終えてから整理する）。取れる最初の月（16ヶ月前）は、Search Console に月の途中からしか残っておらず月の数字がそろわないので整理しない。
 - **サイトマップ**: GSC の表の後に、Search Console に登録したサイトマップ（`sitemaps.list`）を読み、載っている URL のパスで `sitemap_urls` を入れ替える（`glance/sync/sitemap.py`。索引はたどり、.gz も読む。上限はファイル500・URL 20万・1ファイル50MB）。サイトマップの取得は、サイトに直接 HTTP で行う。サーバーの内側に届かせないため、次のようにする（2026-11-28 コードレビュー・セキュリティレビューの対応）。
   - 紐づけた Search Console のサイトのドメインの外（ほかのサイト）は読まない。ポートは既定（80・443）だけ。転送先も1回ずつ確かめる。
@@ -308,7 +326,7 @@ uv run python -m glance.sync --site 1        # サイトを絞る（何度でも
 | Linux ユーザー | `glance`（ログインできないシステムユーザー）。置き場所は `/srv/glance`（750） |
 | リリース | `/srv/glance/releases/<日時>-<コミット>/`。動いているリリースは `/srv/glance/current`（リンク） |
 | サービス | systemd で `glance-api`（uvicorn。127.0.0.1:8101。画面の静的ファイルも出す）と `glance-cloudflared`（Glance 用の Tunnel。LeadHub の `cloudflared` とは別に動かす） |
-| 毎日の取り込み | systemd のタイマー `glance-sync.timer` が、毎日 6:00（日本時間）ごろに `glance-sync`（`python -m glance.sync`）を動かす（2026-11-28 決定）。結果は `journalctl -u glance-sync` |
+| 取り込み | ログイン中に画面を開いたときに、`glance-api` の中で動く（§6.5。2026-11-29 利用者の決定。2026-11-28 に決めた毎日のタイマーはやめ、ユニットも消した）。手で動かすときは、本番の環境変数で `python -m glance.sync`（[deploy/vps_setup.md](../../deploy/vps_setup.md) §6.2） |
 | 環境変数 | `/etc/glance/glance.env`（root・600）と、Tunnel のトークンの `/etc/glance/cloudflared.env`（root・600）。systemd が読んで渡す |
 | DB | Glance 用の PostgreSQL 16 のコンテナ `glance-db`（`deploy/compose.yml`。127.0.0.1:5434）。LeadHub の DB のコンテナとは別にする（2026-11-28 利用者の決定。[infrastructure_design.md](infrastructure_design.md) §6）。パスワードは `/etc/glance/db.env`（root・600） |
 | VPS に入れるソフト | LeadHub で入れた Docker・uv・cloudflared だけ。Node.js は使わない（画面は手元でビルドする）。Python 3.14 は最初のデプロイで uv が入れる |

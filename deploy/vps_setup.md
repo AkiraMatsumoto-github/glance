@@ -16,7 +16,7 @@ LeadHub と同じ VPS に Glance を置き、`glance.crosia.jp` で出すまで�
 | §6 | 最初のデプロイと、鍵の入れ替え | 手元・VPS |
 | §7 | Cloudflare（crosia.jp と Tunnel） | Cloudflare・レジストラ・VPS |
 | §8 | Google の設定（アプリを公開する） | GCP・ブラウザ |
-| §9 | 毎日の取り込みを始める | VPS |
+| §9 | 取り込みを確かめる | ブラウザ・VPS |
 | §10 | 確かめる | ブラウザ・手元 |
 | §11 | ふだんの運用 | 手元・VPS |
 | §12 | 戻し方 | VPS |
@@ -43,7 +43,7 @@ LeadHub と同じ VPS に Glance を置き、`glance.crosia.jp` で出すまで�
 | DB（PostgreSQL 16） | `/srv/glance/db/compose.yml` とボリューム `glance_db_data`。コンテナ `glance-db`、127.0.0.1:5434 | root |
 | リリース | `/srv/glance/releases/<日時>-<コミット>/` | glance |
 | 動いているリリース | `/srv/glance/current`（リリースへのリンク） | glance |
-| サービス | `glance-api`（API と画面。127.0.0.1:8101）・`glance-cloudflared`（Tunnel）・`glance-sync.timer`（毎日の取り込み） | — |
+| サービス | `glance-api`（API と画面。127.0.0.1:8101。画面を開いたときの取り込みもこの中で動く）・`glance-cloudflared`（Tunnel） | — |
 
 ---
 
@@ -183,21 +183,19 @@ sudo docker exec glance-db psql -U glance -d glance -Atc "SELECT version_num FRO
 
 ```bash
 # 手元（glance のリポジトリの根）
-scp deploy/systemd/glance-api.service deploy/systemd/glance-sync.service deploy/systemd/glance-sync.timer \
-    deploy/systemd/glance-cloudflared.service <サーバー名>:/tmp/
+scp deploy/systemd/glance-api.service deploy/systemd/glance-cloudflared.service <サーバー名>:/tmp/
 ```
 
 ```bash
 # VPS（ops）
 command -v cloudflared   # /usr/bin/cloudflared でなければ、glance-cloudflared.service の ExecStart をその場所に直す
-sudo install -m 644 /tmp/glance-api.service /tmp/glance-sync.service /tmp/glance-sync.timer \
-    /tmp/glance-cloudflared.service /etc/systemd/system/
-rm /tmp/glance-api.service /tmp/glance-sync.service /tmp/glance-sync.timer /tmp/glance-cloudflared.service
+sudo install -m 644 /tmp/glance-api.service /tmp/glance-cloudflared.service /etc/systemd/system/
+rm /tmp/glance-api.service /tmp/glance-cloudflared.service
 sudo systemctl daemon-reload
 sudo systemctl enable glance-api
 ```
 
-まだ起動しない（リリースが無い）。最初のデプロイ（§6）が起動する。Tunnel は §7、毎日の取り込みは §9 で始める。
+まだ起動しない（リリースが無い）。最初のデプロイ（§6）が起動する。Tunnel は §7 で始める。
 
 ---
 
@@ -349,7 +347,7 @@ GCP の、Glance の OAuth クライアントのあるプロジェクトで行�
 
 **ここでの「公開」**: 同意画面の公開ステータスを「テスト」から「本番」に変えること。Google の審査は受けない（外販の前まで。インフラ設計書 §5）。公開すると次のようになる:
 
-- 更新トークンが7日で切れなくなる（「テスト」のままだと、同意から7日で切れ、毎日の取り込みが止まる）
+- 更新トークンが7日で切れなくなる（「テスト」のままだと、同意から7日で切れ、取り込みが止まる）
 - テストユーザーに入れていない Google アカウントでも、同意画面まで進める（Glance の中に入れるのは許可リストの人だけ）
 - 審査を受けていないので、同意画面の前に「確認されていないアプリ」の警告が出る。アプリ名は出ず、ドメインだけが出る
 - 審査前は、同意した人が**プロジェクトの全期間で100人まで**（あとから増やしたり数え直したりはできない）
@@ -377,6 +375,16 @@ GCP の、Glance の OAuth クライアントのあるプロジェクトで行�
 for p in login privacy terms logo.png; do curl -s -o /dev/null -w "$p %{http_code}\n" https://glance.crosia.jp/$p; done   # 4つとも 200
 ```
 
+**crosia.jp の所有を、Search Console で確かめておく**。ブランディングを保存すると、Google がホームページのドメインの持ち主かを確かめる（ブランドの確認）。
+済んでいないと「ホームページの URL「https://glance.crosia.jp/login」のウェブサイトが登録されていません」ではじかれる:
+
+1. **GCP のプロジェクトのオーナー（または編集者）の Google アカウント**で、Search Console（https://search.google.com/search-console）を開く。別のアカウントで確かめても数えられない
+2. 「プロパティを追加」→ 左の「ドメイン」に `crosia.jp` →「続行」。`google-site-verification=` で始まる TXT レコードの文字列が出る
+3. Cloudflare の crosia.jp →「DNS」→「Records」→「Add record」: Type `TXT`、Name `@`、Content に 2 の文字列 →「Save」。
+   今ある TXT（SPF など）は消さない（TXT は何個あってもよい）。このレコードは確かめた後も消さない（消すと所有の確認が外れる）
+4. Search Console に戻って「確認」。DNS が行き渡るまで数分〜数時間かかることがある。失敗したら、時間をおいて押し直す
+5. Google の案内では、反映に最大24時間かかる。それから、ブランディングの確認をやり直す（下の 3 の「保存」、または「検証センター」の画面で）
+
 1. 左の「ブランディング」を開く
 2. 次のとおり入れる:
 
@@ -393,8 +401,9 @@ for p in login privacy terms logo.png; do curl -s -o /dev/null -w "$p %{http_cod
 
 3. 「保存」
 
-> ロゴを入れた本番のアプリは、Google の説明では審査（ブランドの確認）の対象になる。審査は出さない。
-> 審査を通るまで、同意画面にはロゴとアプリ名が出ず、ドメインだけが出る。ログインは 8.5 の警告を進めればできるはず。できなかったら、そこで止めて知らせる。
+> ロゴを入れると、Google がブランドの確認（ホームページ・プライバシーポリシー・ドメインの持ち主か）を行う。上の Search Console の確認は、このためのもの。
+> ブランドの確認とは別の、読み取りの許可（GA4・Search Console）の審査は出さない。そのため、同意画面の前の「確認されていないアプリ」の警告は残る。
+> ログインは 8.5 の警告を進めればできるはず。できなかったら、そこで止めて知らせる。
 
 ### 8.3 クライアント：本番の戻り先を足す
 
@@ -436,17 +445,19 @@ for p in login privacy terms logo.png; do curl -s -o /dev/null -w "$p %{http_cod
 
 ---
 
-## 9. 毎日の取り込みを始める
+## 9. 取り込みを確かめる
 
-```bash
-# VPS（ops）
-sudo systemctl enable --now glance-sync.timer
-systemctl list-timers glance-sync.timer      # 次に動く時刻（毎日 6:00 ごろ。日本時間）
+Search Console・Bing の取り込みは、ログイン中に画面を開いたときに、API（`glance-api`）が裏で行う。毎日のタイマーは使わない
+（2026-11-29 利用者の決定。[技術設計書](../docs/01_design/technical_design.md) §6.5）。紐づけごとに1日1回で、失敗した回も数える（翌日にやり直す）。
 
-# すぐ1回動かして確かめる（写したデータの続き、直近の数日分なので数分で終わる）
-sudo systemctl start glance-sync
-journalctl -u glance-sync -n 50 --no-pager   # 表ごとに「OK」が並べばよい
-```
+1. ブラウザで https://glance.crosia.jp/seo を開く（§8.5 でログイン済み）
+2. 今日まだ取っていなければ、固定バーの右に「取り込み中…」が出る。終わると消え、数字が読み直される
+   （§4 で写したデータの続きの数日分なので、数十秒ほど）
+3. 失敗が無いか見る:
+   ```bash
+   # VPS（ops）
+   journalctl -u glance-api --since today --no-pager | grep 取り込み   # 何も出なければ失敗なし
+   ```
 
 > Search Console の取り込みは、サイト設定で Search Console を紐づけた人の更新トークンで動く。§8.5 でもらい直した更新トークンが使われる。
 > 「紐づけた利用者がいません」「許可リストにいません」などで失敗したら、本番の画面でログインし直し、サイト設定で紐づけ直す。
@@ -473,9 +484,9 @@ journalctl -u glance-sync -n 50 --no-pager   # 表ごとに「OK」が並べば�
 | すること | どうやるか |
 |---|---|
 | 新しいコードを出す | 手元で `scripts/deploy_prod.sh`（main に push してから） |
-| ログインできる人を足す・外す | `EDITOR=nano sudoedit /etc/glance/glance.env` の `GLANCE_ALLOWED_EMAILS` → `sudo systemctl restart glance-api`（取り込みは毎回読むので再起動は要らない） |
-| 取り込みの様子を見る | `journalctl -u glance-sync -n 100 --no-pager`、`systemctl status glance-sync` |
-| 取り込みを今すぐ動かす | `sudo systemctl start glance-sync` |
+| ログインできる人を足す・外す | `EDITOR=nano sudoedit /etc/glance/glance.env` の `GLANCE_ALLOWED_EMAILS` → `sudo systemctl restart glance-api` |
+| 取り込みの失敗を見る | `journalctl -u glance-api --since today --no-pager \| grep 取り込み`（失敗だけが出る。成否は DB の取得ログ `sync_runs` にも残る） |
+| 取り込みを動かす | 画面を開く（今日まだの紐づけだけ取る）。同じ日に取り直すとき・表ごとの結果を見たいときは、§6.2 の `glance_run -m glance.sync`（`--site <サイト ID>`・`--source gsc` で絞れる。Search Console の過去分は `--months 16`。新しいサイトは3ヶ月前の月初からしか取らないため）。画面に「取り込み中…」が出ているあいだは動かさない（同じ表を重ねて取らない） |
 | API のログを見る | `journalctl -u glance-api -n 100 --no-pager` |
 | 暗号化の鍵を入れ替える | [技術設計書](../docs/01_design/technical_design.md) §5 の手順。コマンドは §6.2 の `glance_run -m glance.rekey` |
 

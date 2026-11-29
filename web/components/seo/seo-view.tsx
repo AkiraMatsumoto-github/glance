@@ -11,6 +11,7 @@ import { RankingTable } from "@/components/seo/ranking-table";
 import { DEFAULT_FILTER, SeoBar, type SeoFilter, seoUrl } from "@/components/seo/seo-bar";
 import { SeoCards } from "@/components/seo/seo-cards";
 import { EmptySites, useSiteSelection } from "@/components/site-selection";
+import { useSync } from "@/lib/sync";
 import type { Seo, SeoEngine } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
@@ -19,11 +20,13 @@ const lastResults = new Map<string, Seo>();
 
 const ENGINE_LABELS: Record<SeoEngine, string> = { google: "Search Console", bing: "Bing" };
 
-// SEO の画面の中身（docs/01_design/screen_design.md §7）。開いたとき・条件を変えたとき・「更新」を押したときに取る。
-// 本物（/api/seo）とデモ（/api/demo/seo）で共通にし、取り元だけを変える
+// SEO の画面の中身（docs/01_design/screen_design.md §7）。開いたとき・条件を変えたとき・「更新」を押したとき・
+// 画面を開いたときの取り込みが終わったときに取る。
+// 本物（/api/seo）とデモ（/api/demo/seo）で共通にし、取り元だけを変える（デモでは取り込まない）
 export function SeoView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<SeoFilter>(DEFAULT_FILTER);
-  const { data, error, loading, reload } = useCachedData<Seo>(seoUrl(endpoint, filter), lastResults);
+  const sync = useSync();
+  const { data, error, loading, reload } = useCachedData<Seo>(seoUrl(endpoint, filter), lastResults, sync.finished);
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
   const hasCompare = data?.compare != null;
@@ -37,6 +40,7 @@ export function SeoView({ endpoint }: { endpoint: string }) {
           onChange={(next) => setFilter((prev) => ({ ...prev, ...next }))}
           data={data}
           loading={loading}
+          syncing={sync.running}
           onReload={reload}
         />
       </PageBar>
@@ -55,7 +59,9 @@ export function SeoView({ endpoint }: { endpoint: string }) {
         )}
         {data && data.sites.length > 0 && data.data_until === null && (
           <Notice kind="warning">
-            まだ{ENGINE_LABELS[data.engine]}の数字を取り込んでいません。取り込みのコマンド（uv run python -m glance.sync）を動かすと出ます。
+            {sync.running
+              ? `${ENGINE_LABELS[data.engine]}の数字を取り込んでいます。終わると出ます。`
+              : `まだ${ENGINE_LABELS[data.engine]}の数字がありません。ログイン中に画面を開くと、1日1回取り込みます。`}
           </Notice>
         )}
 
