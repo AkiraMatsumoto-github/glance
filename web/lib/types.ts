@@ -110,3 +110,84 @@ export type Seo = {
   data_until: string | null; // 取り込んだ数字がある最終日。まだ何も取り込んでいなければ null
   sites: SeoSite[];
 };
+
+// アクセス（Cloudflare のリクエスト。docs/01_design/technical_design.md §6.6）。いまはデモ（/api/demo/access…）だけ。
+// 回数は Cloudflare の抜き取りからの推計。時刻は日本時間の ISO 形式
+export type AccessPeriod = "last_24_hours" | "last_7_days" | "last_30_days";
+export type AccessCompare = "previous_period" | "none";
+export type AccessTotals = {
+  requests: number;
+  verified_bots: number; // Cloudflare が本物と確かめたボット
+  status_4xx: number;
+  status_5xx: number;
+  blocked: number;
+  challenged: number; // チャレンジを出した数（通ったかは Free プランでは取れない）
+};
+export type AccessPoint = AccessTotals & { time: string };
+export type AccessSite = {
+  site_id: number;
+  name: string;
+  totals: AccessTotals;
+  compare_totals: AccessTotals | null;
+  series: AccessPoint[];
+  compare_series: AccessPoint[] | null;
+};
+export type AccessSpan = { start: string; end: string };
+export type Access = {
+  period: AccessSpan;
+  compare: AccessSpan | null;
+  bucket: "hour" | "day";
+  fetched_at: string;
+  sites: AccessSite[];
+};
+// 名前（UA）ごと。同じ名前でも、Cloudflare の確認の有無で別の行。verified は確かめたボットの種類（英語）、無ければ null
+export type AccessAgentRow = {
+  key: string;
+  name: string;
+  user_agent: string;
+  verified: string | null;
+  requests: number;
+  compare_requests: number | null;
+  status_403: number;
+  status_404: number;
+  blocked: number;
+  challenged: number;
+};
+export type AccessIpRow = {
+  ip: string;
+  country: string;
+  requests: number;
+  compare_requests: number | null;
+  agent: string;
+  agent_verified: string | null;
+  status_404: number;
+  blocked: number;
+  challenged: number;
+  last_seen: string;
+};
+export type AccessPageRow = { path: string; requests: number; status_403: number; status_404: number; ips: number };
+export type AccessSiteDetail = {
+  site_id: number;
+  name: string;
+  agents: AccessAgentRow[];
+  ips: AccessIpRow[];
+  pages: AccessPageRow[];
+};
+export type AccessItemKind = "ip" | "agent" | "page";
+export type StatusRun = { start: string; end: string; status: number; action: "block" | "challenge" | null; count: number };
+export type AccessItem = {
+  kind: AccessItemKind;
+  value: string;
+  title: string;
+  verified: string | null;
+  totals: AccessTotals;
+  compare_requests: number | null;
+  first_seen: string;
+  last_seen: string;
+  series: { time: string; requests: number }[];
+  runs: StatusRun[]; // IP のときだけ
+  statuses: { status: number; action: "block" | "challenge" | null; count: number }[]; // ページのときだけ
+  agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
+  ips: { ip: string; country: string; requests: number }[];
+  pages: { path: string; status: number; requests: number }[];
+};

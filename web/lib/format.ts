@@ -72,3 +72,52 @@ export function siteColor(index: number): string {
 // 合計の線。サイトの色を使わず墨色（同 §2.2）。TOTAL_KEY はグラフの行で合計を入れる名前
 export const TOTAL_COLOR = "var(--ink)";
 export const TOTAL_KEY = "total";
+
+// 時刻つきの値（ISO 形式）を、日本時間の部品に分ける（アクセスの画面。screen_design.md §9）
+const jstParts = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  weekday: "short",
+  hourCycle: "h23",
+});
+
+function partsOf(iso: string): Record<string, string> {
+  return Object.fromEntries(jstParts.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
+}
+
+// 11月29日 14:32（年・曜日は要るところだけ）
+export function formatDateTime(iso: string, { year = false, weekday = false } = {}): string {
+  const p = partsOf(iso);
+  return `${year ? `${p.year}年` : ""}${p.month}月${p.day}日${weekday ? `（${p.weekday}）` : ""} ${p.hour}:${p.minute}`;
+}
+
+// 14:32
+export function formatClock(iso: string): string {
+  const p = partsOf(iso);
+  return `${p.hour}:${p.minute}`;
+}
+
+// 軸の目盛り。時（14時）か、日付（11/29）
+export function formatHourTick(iso: string): string {
+  return `${partsOf(iso).hour}時`;
+}
+
+export function formatDayTick(iso: string): string {
+  const p = partsOf(iso);
+  return `${p.month}/${p.day}`;
+}
+
+// 1時間の区切り（11月29日（日）14時）と、1日の区切り（11月29日（日））
+export function formatHourSlot(iso: string): string {
+  const p = partsOf(iso);
+  return `${p.month}月${p.day}日（${p.weekday}）${p.hour}時`;
+}
+
+export function formatDaySlot(iso: string): string {
+  const p = partsOf(iso);
+  return `${p.month}月${p.day}日（${p.weekday}）`;
+}

@@ -6,7 +6,8 @@ import type { TooltipContentProps } from "recharts";
 import { formatDate, formatShortDate } from "@/lib/format";
 
 // 日ごとの折れ線（docs/01_design/screen_design.md §5・§7、design_guideline.md §5）。
-// SEO の日ごとの推移と、インデックスの節（Google は日ごとの検索に出たページ数、Bing はクロールの数字）で使う。補助線は横だけ、縦軸は右、各値に点、
+// SEO の日ごとの推移と、インデックスの節（Google は日ごとの検索に出たページ数、Bing はクロールの数字）で使う。
+// アクセスの画面（§9）では、時刻つきの区切り（1時間・1日）にも使う（目盛りとカードの見出しの書き方を渡す）。補助線は横だけ、縦軸は右、各値に点、
 // ホバーで縦線と全系列の値のカード。比べる期間は、同じ色の薄い破線で重ねる
 
 // 比べる期間の破線の濃さ。この期間の線より目立たないよう薄くする（凡例の破線もこれに合わせる）
@@ -30,9 +31,18 @@ type ChartProps = {
   format: (value: number) => string;
   axisFormat: (value: number) => string;
   fitToValues?: boolean; // 縦軸を 0 からではなく、値のある範囲に合わせる（掲載順位。0 からだと線が潰れる）
+  tickFormat?: (key: string) => string; // 横軸の目盛り（既定は 11/23）
+  // ホバーのカードの列の見出し。main はこの期間の値（比べる期間の列で、年が違うかを見るため）
+  headFormat?: (key: string, main: string) => string;
+  dots?: boolean; // 各値に点を付けるか（区切りが多いと点で線が読みにくいので、付けない）
 };
 
-function TooltipCard({ active, payload, series, title, format }: TooltipContentProps & ChartProps) {
+// 既定の見出し。前年と比べるときは、年が違うことがわかるよう、比べる日に年を付ける
+function dateHead(key: string, main: string): string {
+  return formatDate(key, { weekday: true, year: key.slice(0, 4) !== main.slice(0, 4) });
+}
+
+function TooltipCard({ active, payload, series, title, format, headFormat = dateHead }: TooltipContentProps & ChartProps) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload as DateRow;
   // 比べる期間の日。比べる期間のほうが短いときは、終わりのほうの日にない
@@ -49,13 +59,8 @@ function TooltipCard({ active, payload, series, title, format }: TooltipContentP
         <thead className="text-ink-3">
           <tr>
             <th />
-            <th className="pb-1 pl-4 text-right font-normal">{formatDate(row.date, { weekday: true })}</th>
-            {compareDate && (
-              // 前年と比べるときは、年が違うことがわかるよう、比べる日に年を付ける
-              <th className="pb-1 pl-4 text-right font-normal">
-                {formatDate(compareDate, { weekday: true, year: compareDate.slice(0, 4) !== row.date.slice(0, 4) })}
-              </th>
-            )}
+            <th className="pb-1 pl-4 text-right font-normal">{headFormat(row.date, row.date)}</th>
+            {compareDate && <th className="pb-1 pl-4 text-right font-normal">{headFormat(compareDate, row.date)}</th>}
           </tr>
         </thead>
         <tbody>
@@ -78,7 +83,7 @@ function TooltipCard({ active, payload, series, title, format }: TooltipContentP
 }
 
 export function DateLineChart(props: ChartProps) {
-  const { rows, series, axisFormat, fitToValues = false } = props;
+  const { rows, series, axisFormat, fitToValues = false, tickFormat = formatShortDate, dots = true } = props;
   // 横軸の目盛りは、始め・真ん中・終わりの3つ
   const ticks = rows.length ? [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])].map((i) => rows[i].date) : [];
 
@@ -91,7 +96,7 @@ export function DateLineChart(props: ChartProps) {
           <XAxis
             dataKey="date"
             ticks={ticks}
-            tickFormatter={formatShortDate}
+            tickFormatter={tickFormat}
             tickLine={false}
             axisLine={{ stroke: "var(--axis)" }}
             tick={{ fill: "var(--ink-3)", fontSize: 12 }}
@@ -136,7 +141,7 @@ export function DateLineChart(props: ChartProps) {
               strokeWidth={2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              dot={{ r: 3, fill: s.color, stroke: "var(--surface)", strokeWidth: 1.5 }}
+              dot={dots ? { r: 3, fill: s.color, stroke: "var(--surface)", strokeWidth: 1.5 } : false}
               activeDot={{ r: 5, fill: s.color, stroke: "var(--surface)", strokeWidth: 2 }}
               isAnimationActive={false}
             />

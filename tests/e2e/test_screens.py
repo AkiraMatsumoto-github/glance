@@ -24,6 +24,26 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
     expect(page.get_by_role("group", name="指標").last).to_contain_text("クロールエラー")
 
+    # アクセス（Cloudflare）: 全サイトの様子と、1つのサイトの中身。IP を押すと、時刻順の返し方のまとめが出る
+    page.get_by_role("navigation").get_by_role("link", name="アクセス").click()
+    expect(page.get_by_role("heading", name="リクエストの推移")).to_be_visible(timeout=20_000)
+    _idle(page)
+    headings = page.get_by_role("heading", level=2).all_inner_texts()
+    assert headings == ["リクエストの推移", "サイトの中身", "名乗っている名前（UA）", "IP アドレス", "ページ"]
+    page.get_by_role("button", name="192.0.2.45").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text("チャレンジを出した")).to_be_visible(timeout=20_000)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    # ページを押すと、返したステータスの内訳と、来た IP が出る
+    page.get_by_role("button", name="/wp-login.php").click()
+    expect(dialog.get_by_role("heading", name="来た IP（多いもの）")).to_be_visible(timeout=20_000)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    page.get_by_label("中身を見るサイト").select_option(label="デモサイト B")
+    _idle(page)
+    expect(page.get_by_role("button", name="curl/8.5.0")).to_be_visible(timeout=20_000)
+
     # サイト設定は見るだけ
     page.get_by_role("navigation").get_by_role("link", name="サイト設定").click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)

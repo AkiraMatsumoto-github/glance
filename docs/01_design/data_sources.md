@@ -111,3 +111,25 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
 - GA4: ページタイトルの形（サイト名の付き方）と、同じパスに複数のタイトルが出る頻度
 - Bing: `GetQueryStats` の中身（日付のタイムゾーンは確認済み。§4）
 - リアルタイム: 1回の呼び出しのトークン数（`returnPropertyQuota` を付けると応答に出る）
+
+## 8. Cloudflare（アクセスの画面。2026-11-29 に確かめた）
+
+アクセスの画面（[screen_design.md](screen_design.md) §9）の取り元。いまはデモだけで、本物はまだ作っていない。
+貯めるか、画面を開いたときにその場で聞くかは、本物を作るときに決める。5サイトの Cloudflare は無料プラン（2026-11-29 利用者に確認）。
+
+- **API**: GraphQL Analytics API の `httpRequestsAdaptiveGroups`（アカウント単位の `viewer.accounts(filter: {accountTag})`。ゾーンは `zoneTag` で絞る）。鍵は「Account Analytics の読み取り」だけを許した API トークン。サイトごとに Cloudflare のアカウントが分かれているので、Bing のキーと同じく、トークンを入れてゾーンを選ぶ形にする。
+- **Free プランで取れる項目**（LeadHub の Cloudflare（無料プラン）で、設定の問い合わせ（`settings` の `availableFields`）と、実際の値で確かめた）
+  - IP（`clientIP`）、国（`clientCountryName`）
+  - UA（`userAgent`。`userAgentBrowser`・`userAgentOS` もある）
+  - Cloudflare が本物と確かめたボットの種類（`verifiedBotCategory`。Search Engine Crawler・AI Crawler・AI Search・Page Preview など。名乗りだけの偽物は空）。画面では「ボット判定」と呼ぶ
+  - ページ（`clientRequestPath`）、返したステータス（`edgeResponseStatus`）
+  - Cloudflare がしたこと（`securityAction`。block・managed_challenge など）と、どの機能か（`securitySource`。自分で作ったルール・Bot Fight Mode など）
+  - 時刻（1分・5分・15分・1時間・日）、端末の種類、4xx・5xx の割合
+- **取れないもの**（無料プラン）
+  - 送り元の会社（ASN。`clientAsn`・`clientASNDescription`）。画面からは IP を外のサイトで調べる
+  - ボットの点数（Enterprise ＋ Bot Management だけ。点数の分布の画面も Business から）
+  - セキュリティのイベント（`firewallEventsAdaptiveGroups`。無効）。そのため、**チャレンジは「出した」数しか取れず、通ったかどうかは取れない**（通った記録はセキュリティのイベントにしか無い）。LeadHub の直近7日でも、`securityAction` は block と managed_challenge だけだった
+- **さかのぼれる長さ**: 32日（1回に聞ける幅も32日）。
+- **回数は抜き取りからの推計**。LeadHub では、日ごとの集計（`httpRequestsOverviewAdaptiveGroups`）より約1.4倍大きく出た。正確な件数ではなく、多い・少ないの比べ方に使う。
+- **上限**: 5分で300回（利用者ごと）。
+- **IP は個人に結びつきうる情報**。Glance に貯めるなら、プライバシーポリシーに書き足す。

@@ -5,6 +5,7 @@ from httpx import AsyncClient
 
 from glance.google.fake import ERROR_PROPERTY_ID, FakeGoogleClient
 from glance.google.client import GooglePermissionDenied, GoogleQuotaExceeded, MinuteRow, ReauthRequired
+from glance.realtime import routes as realtime_routes
 from tests.conftest import add_site, db_query, other_tenant
 
 
@@ -127,7 +128,12 @@ async def test_slow_site_times_out(logged_in: AsyncClient) -> None:
     assert site["error"] == "timeout"
 
 
-async def test_demo_needs_no_login_and_touches_no_data(client: AsyncClient, database_url: str) -> None:
+async def test_demo_needs_no_login_and_touches_no_data(
+    client: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # デモのダミーは、本物らしく0.1〜0.5秒待ってから返す。テストのアプリは時間切れを0.5秒にしているので、
+    # 待ち時間が近いと、たまに時間切れになって落ちていた（2026-11-29）。このテストでは待たせない
+    monkeypatch.setattr(realtime_routes, "_demo_client", FakeGoogleClient(latency=(0, 0)))
     response = await client.get("/api/demo/realtime")
     assert response.status_code == 200
     body = response.json()

@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
+from glance.access.routes import router as access_router
 from glance.auth.crypto import TokenCipher
 from glance.auth.routes import router as auth_router
 from glance.bing.client import BingClient, FakeBingClient, RealBingClient
@@ -55,7 +56,9 @@ class PageFiles(StaticFiles):
         if (response is None or response.status_code == 404) and path not in ("", ".") and not path.endswith(".html"):
             try:
                 html = await super().get_response(f"{path.rstrip('/')}.html", scope)
-                if html.status_code == 200:
+                # 304 は「ブラウザが持っている写しから変わっていない」。見つかったのと同じなので、そのまま返す
+                # （200 だけを見ていたので、読み込み直しや Next.js の HEAD の要求に 404 を返していた。2026-11-29）
+                if html.status_code in (200, 304):
                     return html
             except HTTPException:
                 pass
@@ -130,6 +133,7 @@ def create_app(
     app.include_router(bing_router)
     app.include_router(realtime_router)
     app.include_router(seo_router)
+    app.include_router(access_router)
     app.include_router(sync_router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)

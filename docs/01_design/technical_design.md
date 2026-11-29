@@ -135,6 +135,7 @@ glance/
 | `GET /api/seo` | 取り込んだ Search Console・Bing の数字（§6.5） |
 | `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST は今日まだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": bool}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
+| `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
 | `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
@@ -312,6 +313,16 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - `compare_clicks`: 比べる期間に、そのサイトの数字が1日もなければ `null`（比べられない）。あれば、無いクエリ・ページは 0。
 - サイトごとに `index`（インデックスの目安）を付ける: `{"sitemap_urls": サイトマップの URL 数 | null（まだ読めていない）, "sitemap_checked_at", "indexed", "pages_shown", "daily"}`。`indexed` は、Google は期間中に imp 1回以上のページのうちサイトマップにあるものの数（サイトマップを読めていなければ `null`）、Bing は `bing_crawl_daily` の期間の中で数字のある最後の日のインデックス数。`pages_shown`（サイトマップに無いものも含めた数）と `daily`（`[{"date", "pages"}]` 日ごとの検索に出たページ数）は Google だけで、Bing は `null`。デモも同じ形。
 - Bing のクロールとインデックスは `bing_crawl_daily` から。期間の全部の日を並べ、数字のない日は `null`（インデックス数は在庫なので 0 にしない）。
+
+### 6.6 アクセスのデモ（`GET /api/demo/access…`）
+
+`glance/access/`（型は `schemas.py`、ダミーは `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §9、取り元の項目は [data_sources.md](data_sources.md) §8。本物を作るときも、同じ形で返す。
+
+- 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）。ログイン不要で、DB・Cloudflare・利用者のデータには触れない。
+- `GET /api/demo/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
+- `GET /api/demo/access/sites/{id}`: `{"agents", "ips", "pages"}`（多い順に100件まで）。名前の行は、同じ名前でも Cloudflare の確認（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。
+- `GET /api/demo/access/sites/{id}/item?kind=ip|agent|page&value=`: 押した行の中身（`totals`・`compare_requests`・`first_seen`・`last_seen`・`series`・`runs`（IP の、時刻順の返し方のまとめ）・`statuses`（ページの、返したステータスの内訳）・`agents`・`ips`・`pages`）。`value` は IP・名前の行の印・ページのパス。その期間に無ければ 404。表の数と中身の数はそろう（どちらも1時間ごとに丸めて足す）。
+- ダミーは、サイトと時刻（1時間ごと）から決まる。期間は今からさかのぼるので、仕込んだ場面（[screen_design.md](screen_design.md) §9）はいつ開いても期間に入る。
 
 ## 7. 画面（Next.js）
 

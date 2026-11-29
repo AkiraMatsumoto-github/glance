@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 const NAV = [
   { href: "/demo", label: "リアルタイム" },
   { href: "/demo/seo", label: "SEO" },
+  { href: "/demo/access", label: "アクセス" },
   { href: "/demo/settings/sites", label: "サイト設定" },
 ];
 

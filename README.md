@@ -11,6 +11,7 @@ GA4・Search Console・Bing のデータを取り込み、管理コンソール�
   取り込みは、ログイン中に画面を開いたときに API が裏で行う（連携ごとに1日1回。新しいサイトは3ヶ月前の月初から。[technical_design.md](docs/01_design/technical_design.md) §6.5）
 - サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing の連携
 - デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
+- アクセス（いまはデモだけ。`/demo/access`）: Cloudflare のリクエストの数字（IP・名乗っている名前（UA）・ページ・ブロック・チャレンジ）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）
 - プライバシーポリシー（`/privacy`）・利用規約（`/terms`）: Google の同意画面の設定に入れるページ（[screen_design.md](docs/01_design/screen_design.md) §8）。
   取り込むもの・使い道・保存のしかたを変えたら、プライバシーポリシーも直す
 
