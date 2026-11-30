@@ -141,7 +141,7 @@ glance/
 | `GET /api/demo/realtime` | デモ用のダミーの数字（§6.2）。ログイン不要 |
 | `GET /api/seo` | 取り込んだ Search Console・Bing の数字（§6.5） |
 | `GET /api/access`・`/api/access/sites/{id}`・`/api/access/sites/{id}/item`・`/api/access/crawlers`・`/api/access/crawlers/item` | 取り込んだ Cloudflare の数字（アクセスの画面。§6.6） |
-| `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST はまだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": [取り込み中のソース]}`（§6.5） |
+| `POST /api/sync`・`POST /api/sync/refresh`・`GET /api/sync` | 画面を開いたとき・「更新」を押したときの取り込み。`/api/sync` の POST はまだの紐づけがあれば裏で取り込みを始め、`/api/sync/refresh` は頼んだソースの、取り終えていない紐づけ（失敗したままのものなど）を取り込み、GET は様子を聞く。どれも `{"running": [取り込み中のソース]}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
 | `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
 | `GET /api/demo/ga4`・`/api/demo/ga4/rows`・`/api/demo/ga4/flows/item` | GA4 の画面のデモ用のダミー（§6.7）。ログイン不要 |
@@ -285,7 +285,7 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 
 **手元・テスト**: フェイクモードでは、Search Console のサイトの一覧とデータストリームはダミー（`glance/google/fake.py`）、Bing は `FakeBingClient`、Cloudflare は `FakeCloudflareClient`（どちらも「bad」で始まるキー・トークンを使えないものとする。Cloudflare のドメインは `demo-a.example` など）。フェイクモードでも Bing のキー・Cloudflare のトークンを保存するには `GLANCE_TOKEN_KEY` が要る。
 
-### 6.5 取り込み（画面を開いたとき・`python -m glance.sync`）と `GET /api/seo`
+### 6.5 取り込み（画面を開いたとき・「更新」を押したとき・`python -m glance.sync`）と `GET /api/seo`
 
 **画面を開いたときの取り込み**（`glance/sync/auto.py`。2026-11-29 利用者の決定。毎日のタイマーはやめた）
 
@@ -293,6 +293,7 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 - API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`・`cloudflare`）ごとに、その紐づけ先（`target`）の取得ログが新しいかを見る。Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログ（直近の1時間ごとの数を見るため。2026-11-29 利用者の決定）。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに、取り込み中のソース（`{"running": ["gsc", "cloudflare"]}` など。今始めたものも含む）を返す。
   - Search Console・Bing は、1日に何回開いても紐づけごとに1回だけ。Cloudflare は10分に1回まで。失敗した回も数える（同じ失敗で何度も API を呼ばない。Search Console・Bing は翌日、Cloudflare は10分後にやり直す）。
   - 新しく紐づけたもの・紐づけ先を変えたものは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）。
+  - 「更新」を押したときは、画面が `POST /api/sync/refresh`（`{"sources": ["cloudflare"]}` のように、その画面の数字のソース）を呼ぶ。API は、そのソースの紐づけのうち、取り終えていないものを取る（2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝上の期間（今日・10分）に取得ログがあり、どの表も最後の回が成功している。取り終えていれば、同じ数を取り直さない。SEO の画面（Search Console・Bing）とアクセスの画面（Cloudflare）。GA4 の画面も、取り込みを作るときに同じにする（[screen_design.md](screen_design.md) §10）。
   - 顧客・ソースごとに、動かす取り込みは1つまで（そのソースが取り込み中なら、重ねて始めない）。ソースどうしは待たない（Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
 - `GET /api/sync` は、その顧客の取り込み中のソース。画面は、取り込み中のあいだ10秒ごとに聞く。SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare の取り込みだけを見て、「取り込み中…」を出し、終わったら数字を読み直す（2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO の画面に出ていた）。
 - 失敗は API のログ（`journalctl -u glance-api`）に「取り込みに失敗」として出し、取得ログにも残す。

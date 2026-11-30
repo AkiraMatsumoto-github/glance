@@ -61,9 +61,9 @@ export function AccessView({ endpoint }: { endpoint: string }) {
           loading={loading}
           syncing={sync.running}
           onReload={() => {
-            // 貯めた数を読み直し、取り込みも頼む（前に取ってから10分たっていれば取り、終わるとまた読み直す）
+            // 貯めた数を読み直し、取り終えていない Cloudflare の取り込みも頼む（終わるとまた読み直す）
             setReloads((n) => n + 1);
-            sync.request();
+            sync.refresh();
           }}
         />
       </PageBar>

@@ -8,9 +8,9 @@
 - 新しく紐づけたサイト・紐づけ先を変えたサイトは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）
 - 取るのは、ログインした人の顧客のサイトだけ。顧客・ソースごとに、動かす取り込みは1つまで（ソースどうしは待たない。
   Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）
-- 「更新」を押したとき（POST /api/sync/refresh）は、その画面のソースの紐づけを、上の決まり（1日1回・10分）に関係なく全部取る
-  （2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。
-  取り込み中のソースは重ねて始めない
+- 「更新」を押したとき（POST /api/sync/refresh）は、その画面のソースの、取り終えていない紐づけを取る（2026-11-30 利用者の決定。
+  トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝上の期間に
+  取得ログがあり、どの表も最後の回が成功している。取り終えていれば、同じ数を取り直さない。取り込み中のソースは重ねて始めない
 - 様子（GET /api/sync）は、取り込み中のソースを返す。画面は、自分の数字のソースだけを見る（SEO は Search Console・Bing、
   アクセスは Cloudflare。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
 """
@@ -22,7 +22,8 @@ from datetime import datetime, time, timedelta
 
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, case, exists, select
+from sqlalchemy import ColumnElement, Exists, case, exists, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glance.auth.deps import CurrentUser, Db
@@ -42,18 +43,44 @@ class SyncStatus(BaseModel):
     running: list[Source]  # この顧客の、取り込みが動いているソース（SOURCES の順）
 
 
-async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict[Source, list[int]]:
-    """まだ取っていない紐づけ（ソースごとのサイト ID）。取得ログの紐づけ先（target）が今と同じものだけを数える。
-    Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログがあれば取り終えたとみる。"""
+def _since(now: datetime) -> ColumnElement[datetime]:
+    """取得ログを新しいとみる始まり。Search Console・Bing は今日（日本時間）、Cloudflare は10分前。"""
     today = datetime.combine(now.astimezone(JST).date(), time(), JST)
-    since = case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=today)
-    synced_recently = exists().where(
+    return case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=today)
+
+
+def _runs_since(since: ColumnElement[datetime], *conditions: ColumnElement[bool]) -> Exists:
+    """その紐づけ（紐づけ先が今と同じもの）に、since から後の取得ログがあるか。"""
+    return exists().where(
         SyncRun.site_id == Connection.site_id,
         SyncRun.source == Connection.source,
         SyncRun.target == Connection.target,
         SyncRun.started_at >= since,
+        *conditions,
     )
-    return await _linked_sites(db, tenant_id, SOURCES, ~synced_recently)
+
+
+async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict[Source, list[int]]:
+    """画面を開いたとき: まだ取っていない紐づけ（ソースごとのサイト ID）。取得ログが新しければ、失敗した回も取ったとみる
+    （同じ失敗で何度も呼ばない）。"""
+    return await _linked_sites(db, tenant_id, SOURCES, ~_runs_since(_since(now)))
+
+
+async def unfinished_sites(db: AsyncSession, tenant_id: int, now: datetime, sources: Sequence[Source]) -> dict[Source, list[int]]:
+    """「更新」を押したとき: 取り終えていない紐づけ。新しい取得ログが無いか、どれかの表の最後の回が失敗しているもの。
+    取り終えていれば、同じ数を取り直さない（2026-11-30 利用者の決定）。"""
+    since = _since(now)
+    later = aliased(SyncRun)
+    retried = exists().where(
+        later.site_id == SyncRun.site_id,
+        later.source == SyncRun.source,
+        later.target == SyncRun.target,
+        later.table_name == SyncRun.table_name,
+        later.ok,
+        later.started_at > SyncRun.started_at,
+    )
+    still_failed = _runs_since(since, ~SyncRun.ok, ~retried)
+    return await _linked_sites(db, tenant_id, sources, or_(~_runs_since(since), still_failed))
 
 
 async def _linked_sites(
@@ -91,9 +118,10 @@ class AutoSync:
             return self._launch(tenant_id, now, await pending_sites(db, tenant_id, now))
 
     async def refresh(self, db: AsyncSession, tenant_id: int, sources: Sequence[Source]) -> list[Source]:
-        """「更新」を押したとき。sources の紐づけを、取得ログに関係なく全部取る（動いているソースは重ねて始めない）。"""
+        """「更新」を押したとき。sources の、取り終えていない紐づけを取る（失敗したままのものも。動いているソースは重ねて始めない）。"""
         async with self._lock:
-            return self._launch(tenant_id, datetime.now(JST), await _linked_sites(db, tenant_id, sources))
+            now = datetime.now(JST)
+            return self._launch(tenant_id, now, await unfinished_sites(db, tenant_id, now, sources))
 
     def _launch(self, tenant_id: int, now: datetime, plan: dict[Source, list[int]]) -> list[Source]:
         busy = set(self.running(tenant_id))

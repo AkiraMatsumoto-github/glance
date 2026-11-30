@@ -42,7 +42,11 @@ export function SeoView({ endpoint }: { endpoint: string }) {
           data={data}
           loading={loading}
           syncing={sync.running}
-          onReload={reload}
+          onReload={() => {
+            // 貯めた数を読み直し、取り終えていない Search Console・Bing の取り込みも頼む（失敗したままのものなど）
+            reload();
+            sync.refresh();
+          }}
         />
       </PageBar>
       <PageBody>

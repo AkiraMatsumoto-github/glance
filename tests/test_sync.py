@@ -619,6 +619,20 @@ async def test_open_counts_failures_as_done(app: FastAPI, logged_in: AsyncClient
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
 
 
+async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    # SEO の「更新」: 今日失敗したままの Search Console は取り直し、取り終えていれば取らない（2026-11-30 利用者の決定）
+    await add_site(logged_in, "900000001", "sc-domain:logishift.example")
+    [(user_id,)] = db_query(database_url, "SELECT user_id FROM connections WHERE source = 'gsc'")
+    db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
+    await logged_in.post("/api/sync", json={})
+    await app.state.auto_sync.wait()
+    db_query(database_url, "UPDATE connections SET user_id = %s WHERE source = 'gsc'", (user_id,))
+    refresh = {"sources": ["gsc", "bing"]}
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": ["gsc"]}
+    await app.state.auto_sync.wait()
+    assert db_query(database_url, "SELECT bool_or(ok) FROM sync_runs WHERE source = 'gsc'") == [(True,)]
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": []}
+
 async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     # ほかの顧客のサイト（Search Console を紐づけ済み）は取らない
     other = other_tenant(database_url)

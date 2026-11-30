@@ -12,18 +12,21 @@ const POLL_MS = 10_000;
 type SyncState = {
   running: SyncSource[]; // 取り込みが動いているソース
   finished: Record<SyncSource, number>; // ソースごとの、取り込みが終わった回数。画面は、増えたら数字を読み直す
-  request: () => void; // 取り込みを頼む（画面を移ったときと同じ）
+  request: () => void; // 取り込みを頼む（画面を移ったときと同じ。1日1回・10分の決まりで、まだのものだけ）
+  refresh: (sources: SyncSource[]) => void; // 「更新」を押したとき。そのソースの、取り終えていない紐づけ（失敗したままのものなど）を取る
 };
 
 const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0 };
 
 // ログイン後の画面の外（デモ）では、いつも「動いていない」。頼んでも何もしない
-const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined });
+const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined, refresh: () => undefined });
 
 // 画面を開いたときの取り込み（docs/01_design/screen_design.md §1）。ログイン後の画面を開くたびに API に頼む。
 // まだ取っていない紐づけがあれば、API が裏で取り込む（Search Console・Bing は紐づけごとに1日1回、
 // Cloudflare は前に取ってから10分たっていれば）。取り込み中なら、終わるまで様子を聞く。
-// 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare だけを見る。2026-11-29）
+// 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare だけを見る。2026-11-29）。
+// 「更新」を押したときは、その画面のソースの、取り終えていない紐づけを取る（2026-11-30 利用者の決定。失敗した後に直しても、
+// 10分・翌日まで取り直さなかった）。取り終えていれば、同じ数を取り直さない
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [running, setRunning] = useState<SyncSource[]>([]);
@@ -49,18 +52,22 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // POST は取り込みを頼む（画面を移ったとき・「更新」）、GET は様子を聞くだけ
+  // 取り込みを頼む・様子を聞く。応答の「いま動いているソース」に合わせる
   const call = useCallback(
-    (method: "POST" | "GET") => {
+    (path: string, init: Parameters<typeof api>[1]) => {
       const id = ++sent.current;
-      api<SyncStatus>("/api/sync", { method }).then(
+      api<SyncStatus>(path, init).then(
         (status) => update(id, status.running),
         () => undefined, // 頼めなくても、画面はそのまま使える（前に取り込んだ数字を出す）
       );
     },
     [update],
   );
-  const request = useCallback(() => call("POST"), [call]);
+  const request = useCallback(() => call("/api/sync", { method: "POST" }), [call]);
+  const refresh = useCallback(
+    (sources: SyncSource[]) => call("/api/sync/refresh", { method: "POST", json: { sources } }),
+    [call],
+  );
 
   // 画面を移るたびに頼む（サイトを紐づけた後に SEO の画面へ移ったときも、その場で取る）
   useEffect(() => {
@@ -70,11 +77,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const active = running.length > 0;
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => call("GET"), POLL_MS);
+    const timer = setInterval(() => call("/api/sync", { method: "GET" }), POLL_MS);
     return () => clearInterval(timer);
   }, [active, call]);
 
-  return <SyncContext value={{ running, finished, request }}>{children}</SyncContext>;
+  return <SyncContext value={{ running, finished, request, refresh }}>{children}</SyncContext>;
 }
 
 // 画面が見るソースだけの様子。running はそのどれかが取り込み中か、finished はそのどれかの取り込みが終わった回数の合計
@@ -83,6 +90,6 @@ export function useSync(sources: SyncSource[]) {
   return {
     running: sources.some((s) => state.running.includes(s)),
     finished: sources.reduce((n, s) => n + state.finished[s], 0),
-    request: state.request,
+    refresh: () => state.refresh(sources),
   };
 }

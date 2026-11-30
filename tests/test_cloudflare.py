@@ -370,19 +370,26 @@ class NoPermission(FakeCloudflareClient):
     async def traffic(self, token: str, zone: Zone, start: datetime, end: datetime, *, hourly: bool, top: int) -> Traffic:
         raise CloudflareTokenInvalid()
 
-async def test_refresh_syncs_even_within_ten_minutes(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
-    await linked_site(logged_in)
-    await add_site(logged_in, "900000002", "sc-domain:logishift.example")
+async def test_refresh_skips_finished_links(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    site = await linked_site(logged_in)
     await logged_in.post("/api/sync", json={})
     await app.state.auto_sync.wait()
-    runs = "SELECT count(*) FROM sync_runs WHERE source = '{}'"
-    cloudflare, gsc = _count(database_url, runs.format("cloudflare")), _count(database_url, runs.format("gsc"))
-    # 画面を開いただけでは10分たつまで取らないが、「更新」を押せばすぐ取る。頼んだソース（アクセスの Cloudflare）だけ
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    runs = "SELECT count(*) FROM sync_runs WHERE source = 'cloudflare'"
+    first = _count(database_url, runs)
+    # 10分以内に取り終えていれば、「更新」でも同じ数を取り直さない
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
+    # 表のどれかの最後の回が失敗していれば、取り直す
+    db_query(
+        database_url,
+        "INSERT INTO sync_runs (site_id, source, table_name, target, rows, ok, error, started_at)"
+        " VALUES (%s, 'cloudflare', 'cf_hour', 'demo-a.example', 0, false, 'x', now())",
+        (site["id"],),
+    )
     assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": ["cloudflare"]}
     await app.state.auto_sync.wait()
-    assert _count(database_url, runs.format("cloudflare")) == cloudflare + 2  # 1日ごと・1時間ごと（ボットの一覧は1日1回）
-    assert _count(database_url, runs.format("gsc")) == gsc
+    assert _count(database_url, runs) == first + 1 + 2  # 入れた失敗の1回と、取り直した1日ごと・1時間ごと
+    # 失敗の後に成功していれば、取り終えたとみる
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
 
 
 async def test_refresh_retries_after_failure(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
