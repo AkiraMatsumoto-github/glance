@@ -27,9 +27,10 @@ from glance.db.models import (
     SitemapUrl,
     SyncRun,
 )
-from glance.seo.periods import CompareName, Engine, PeriodName, Range, default_data_until, resolve_compare, resolve_period
+from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period
+from glance.report import TOP, Span
+from glance.seo.periods import Engine, default_data_until
 from glance.seo.schemas import (
-    TOP,
     CrawlDay,
     IndexDay,
     Seo,
@@ -38,7 +39,6 @@ from glance.seo.schemas import (
     SeoPage,
     SeoQuery,
     SeoSite,
-    SeoSpan,
     SeoTotals,
 )
 
@@ -262,8 +262,8 @@ async def seo_report(
         )
     return Seo(
         engine=engine,
-        period=SeoSpan.of(current),
-        compare=SeoSpan.of(previous) if previous else None,
+        period=Span.of(current),
+        compare=Span.of(previous) if previous else None,
         data_until=latest,
         sites=result_sites,
     )

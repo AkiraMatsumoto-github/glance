@@ -39,6 +39,7 @@ from glance.access.schemas import (
     SecurityAction,
     SiteRef,
 )
+from glance.demo_data import DIURNAL
 from glance.google.fake import DEMO_SITES
 
 
@@ -54,10 +55,6 @@ _PER_HOUR = [4200, 1600, 900, 280, 1100]
 SITES = [DemoSite(i + 1, name, n) for i, ((_, name), n) in enumerate(zip(DEMO_SITES, _PER_HOUR, strict=True))]
 SITE_BY_ID = {s.site_id: s for s in SITES}
 SITE_REFS = [SiteRef(site_id=s.site_id, name=s.name) for s in SITES]
-
-# 時刻（日本時間の時）ごとの多さ。昼に多く、明け方に少ない
-DIURNAL = [0.35, 0.3, 0.27, 0.25, 0.25, 0.3, 0.42, 0.6, 0.78, 0.9, 0.96, 1.0,
-           0.97, 1.0, 0.98, 0.95, 0.9, 0.86, 0.82, 0.8, 0.76, 0.68, 0.56, 0.44]
 
 
 @dataclass(frozen=True)

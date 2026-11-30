@@ -1,13 +1,22 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
-import { AgentCell, Count, OPEN_ROW, OpenButton, VerifiedCell } from "@/components/access/parts";
+import { AgentCell, VerifiedCell } from "@/components/access/parts";
 import { Section } from "@/components/section";
 import { Segmented } from "@/components/segmented";
-import { Button } from "@/components/ui/button";
+import {
+  ChangeCell,
+  Count,
+  Empty,
+  OPEN_ROW,
+  OpenButton,
+  type Order,
+  OrderSwitch,
+  sortByOrder,
+  useExpand,
+} from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatCountChange, growth } from "@/lib/access-metrics";
 import { formatNumber } from "@/lib/format";
 import type { AccessAgentRow, AccessItemKind, AccessPageRow } from "@/lib/types";
 import { NUM } from "@/lib/utils";
@@ -15,54 +24,6 @@ import { NUM } from "@/lib/utils";
 // アクセスの画面の、1つのサイトの表（docs/01_design/screen_design.md §9）。UA・ページ（IP は取らない）。
 // 怪しいかどうかは人が判断する（2026-11-29 利用者の決定）ので、印は付けず、並べ替えで目立たせるだけにする。
 // 行を押すと中身（時間ごとの回数・返したステータス・ページなど）を出す
-
-const LIMIT = 20; // 初めに出す件数。「もっと見る」で API が返した全部（100件まで）
-
-type Order = "count" | "growth";
-
-// 上位20件と「もっと見る」
-function useExpand<T>(rows: T[]) {
-  const [expanded, setExpanded] = useState(false);
-  const more =
-    rows.length > LIMIT ? (
-      <div className="border-t px-4 py-2">
-        <Button variant="ghost" size="sm" onClick={() => setExpanded(!expanded)}>
-          {expanded ? `上位${LIMIT}件に戻す` : `もっと見る（${rows.length}件まで）`}
-        </Button>
-      </div>
-    ) : null;
-  return { shown: expanded ? rows : rows.slice(0, LIMIT), more };
-}
-
-function sortRows<T extends { requests: number; compare_requests: number | null }>(rows: T[], order: Order): T[] {
-  if (order === "count") return [...rows].sort((a, b) => b.requests - a.requests);
-  // 増えた順は差の大きい順。比べる期間に無かったもの（新しい）も、今の数を差として入れる。増えていないものは出さない
-  return rows.filter((r) => growth(r.requests, r.compare_requests) > 0).sort(
-    (a, b) => growth(b.requests, b.compare_requests) - growth(a.requests, a.compare_requests),
-  );
-}
-
-function OrderSwitch({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
-  return (
-    <Segmented
-      label="並べ方"
-      options={[
-        { value: "count", label: "多い順" },
-        { value: "growth", label: "増えた順" },
-      ]}
-      value={order}
-      onChange={onChange}
-    />
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="px-4 py-6 text-ink-3">{children}</p>;
-}
-
-function Change({ row }: { row: { requests: number; compare_requests: number | null } }) {
-  return <TableCell className={`${NUM} text-ink-2`}>{formatCountChange(row.requests, row.compare_requests) ?? "—"}</TableCell>;
-}
 
 export function AgentTable({
   rows,
@@ -77,7 +38,7 @@ export function AgentTable({
   const [onlyUnverified, setOnlyUnverified] = useState(false);
   const activeOrder = hasCompare ? order : "count";
   const filtered = onlyUnverified ? rows.filter((r) => r.verified === null) : rows;
-  const { shown, more } = useExpand(sortRows(filtered, activeOrder));
+  const { shown, more } = useExpand(sortByOrder(filtered, activeOrder, (r) => r.requests, (r) => r.compare_requests));
   return (
     <Section
       title="UA"
@@ -122,7 +83,7 @@ export function AgentTable({
                   <AgentCell name={row.name} userAgent={row.user_agent} open />
                   <VerifiedCell verified={row.verified} />
                   <TableCell className={NUM}>{formatNumber(row.requests)}</TableCell>
-                  {hasCompare && <Change row={row} />}
+                  {hasCompare && <ChangeCell now={row.requests} before={row.compare_requests} />}
                   <Count value={row.status_403} />
                   <Count value={row.status_404} />
                   <Count value={row.blocked} />

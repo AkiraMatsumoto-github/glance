@@ -3,11 +3,10 @@
 import { useState } from "react";
 
 import { formatNumber } from "@/lib/format";
-import type { BreakdownRow, OkSite } from "@/lib/types";
 
-// 内訳の帯グラフ（100% の積み上げ）。サイトごとに1本並べ、UU の割合を比べる（design_guideline.md §5）。
-// デバイス・国はユーザーの属性なので、PV は出さない。割合は区分の UU を足した数に対する割合
-// （同じ人が複数の区分から見ると、それぞれに数える）。
+// 内訳の帯グラフ（100% の積み上げ）。サイトごとに1本並べ、区分の割合を比べる（design_guideline.md §5）。
+// リアルタイム（デバイス・国の UU）と GA4（参照元/メディア・デバイス・新規/リピーターのセッション）で使う。
+// 割合は、区分の数を足した数に対する割合。
 // 区分の色は墨色の濃淡で、サイトの色とは混ぜない。濃い2段は白い文字、薄い2段は墨色の文字
 const SHADES = [
   { fill: "var(--share-1)", text: "#ffffff" },
@@ -18,6 +17,38 @@ const SHADES = [
 const LABEL_MIN_SHARE = 0.12; // これより細い区分には、帯の中に割合を書かない（凡例とホバーのカードで読む）
 
 export type Category = { key: string; label: string };
+export type ShareRow = { key: string; value: number };
+type Site = { site_id: number; name: string };
+
+const OTHER: Category = { key: "other", label: "その他" };
+
+// デバイスの区分（リアルタイム・GA4 で同じ。GA4 の deviceCategory の値）。smart tv などは「その他」
+export const DEVICES: Category[] = [
+  { key: "mobile", label: "スマホ" },
+  { key: "desktop", label: "PC" },
+  { key: "tablet", label: "タブレット" },
+  OTHER,
+];
+
+export function deviceOf(key: string): string {
+  return DEVICES.some((d) => d.key === key) ? key : OTHER.key;
+}
+
+// 選んだサイトを合わせて多い順に top 個の区分と、残りの「その他」（リアルタイムの国）。どのサイトの帯も同じ区分・同じ濃さにする
+export function topCategories<S>(sites: S[], rowsOf: (site: S) => ShareRow[], top: number, label: (key: string) => string) {
+  const totals = new Map<string, number>();
+  for (const site of sites) {
+    for (const row of rowsOf(site)) totals.set(row.key, (totals.get(row.key) ?? 0) + row.value);
+  }
+  const keys = [...totals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, top)
+    .map(([key]) => key);
+  return {
+    categories: [...keys.map((key) => ({ key, label: label(key) })), OTHER],
+    categoryOf: (key: string) => (keys.includes(key) ? key : OTHER.key),
+  };
+}
 
 function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
@@ -27,7 +58,7 @@ type Hover = {
   site: string;
   category: string;
   shade: string;
-  activeUsers: number;
+  value: number;
   share: number;
   x: number; // 帯の並びの左上からの位置（px）
   y: number;
@@ -35,7 +66,7 @@ type Hover = {
 };
 
 // ホバーで出すカード。折れ線グラフのカードと同じ見た目にする（design_guideline.md §5）
-function HoverCard({ hover }: { hover: Hover }) {
+function HoverCard({ hover, unit }: { hover: Hover; unit: string }) {
   return (
     <div
       className="pointer-events-none absolute z-20 min-w-44 rounded-xl border bg-surface px-3 py-2.5 text-xs leading-normal shadow-pop"
@@ -51,9 +82,9 @@ function HoverCard({ hover }: { hover: Hover }) {
         <span className="font-normal text-ink-3">（{hover.site}）</span>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4">
-        <dt className="text-ink-2">UU</dt>
+        <dt className="text-ink-2">{unit}</dt>
         <dd className="text-right font-medium text-ink tabular-nums">
-          {formatNumber(hover.activeUsers)}
+          {formatNumber(hover.value)}
           <span className="ml-1 font-normal text-ink-3">（{percent(hover.share)}）</span>
         </dd>
       </dl>
@@ -61,9 +92,11 @@ function HoverCard({ hover }: { hover: Hover }) {
   );
 }
 
-export function ShareBars({
+export function ShareBars<S extends Site>({
   title,
   note,
+  unit,
+  empty,
   sites,
   colors,
   categories,
@@ -72,13 +105,15 @@ export function ShareBars({
 }: {
   title: string;
   note?: string;
-  sites: OkSite[];
+  unit: string; // 数の名前（ホバーのカード。UU・セッション）
+  empty: string; // 数の無いサイトの帯の代わりの文
+  sites: S[];
   colors: Map<number, string>;
   // 区分の並び（4つまで。最後は「その他」など）。帯もこの順に左から並べる
   categories: Category[];
   // API の行の key を、どの区分に入れるか
   categoryOf: (key: string) => string;
-  rowsOf: (site: OkSite) => BreakdownRow[];
+  rowsOf: (site: S) => ShareRow[];
 }) {
   const [hover, setHover] = useState<Hover | null>(null);
 
@@ -100,7 +135,7 @@ export function ShareBars({
           const values = new Map<string, number>();
           for (const row of rowsOf(site)) {
             const key = categoryOf(row.key);
-            values.set(key, (values.get(key) ?? 0) + row.active_users);
+            values.set(key, (values.get(key) ?? 0) + row.value);
           }
           const total = [...values.values()].reduce((a, b) => a + b, 0);
           // 読み上げでは、帯全体を「区分 割合」の並びとして読む
@@ -117,7 +152,7 @@ export function ShareBars({
                 </span>
               </span>
               {total === 0 ? (
-                <span className="text-ink-3">直近30分に来た人はいません</span>
+                <span className="text-ink-3">{empty}</span>
               ) : (
                 // 区分の間に 2px のすき間を空け、細い区分でも区切りがわかるようにする
                 <div
@@ -143,7 +178,7 @@ export function ShareBars({
                             site: site.name,
                             category: category.label,
                             shade: SHADES[i].fill,
-                            activeUsers: value,
+                            value,
                             share,
                             x,
                             y: event.clientY - rect.top,
@@ -160,7 +195,7 @@ export function ShareBars({
             </li>
           );
         })}
-        {hover && <HoverCard hover={hover} />}
+        {hover && <HoverCard hover={hover} unit={unit} />}
       </ul>
       {note && <p className="border-t px-4 py-2.5 text-xs leading-normal text-ink-3">{note}</p>}
     </section>

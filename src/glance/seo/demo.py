@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from glance.seo.periods import CompareName, Engine, PeriodName, Range, default_data_until, resolve_compare, resolve_period
+from glance.demo_data import TOPICS, demo_pages
+from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period
+from glance.report import TOP, Span
+from glance.seo.periods import Engine, default_data_until
 from glance.seo.schemas import (
-    TOP,
     CrawlDay,
     IndexDay,
     Seo,
@@ -20,7 +22,6 @@ from glance.seo.schemas import (
     SeoPage,
     SeoQuery,
     SeoSite,
-    SeoSpan,
     SeoTotals,
 )
 
@@ -48,23 +49,7 @@ SITES = [
 
 BING_SCALE = 0.09  # Bing の表示回数は Google のおよそ1割
 
-_TOPICS = [
-    ("2024年問題", "2024-problem"), ("WMS", "wms"), ("自動倉庫", "automated-warehouse"), ("AMR", "amr"),
-    ("共同配送", "joint-delivery"), ("ラストワンマイル", "last-one-mile"), ("物流 DX", "logistics-dx"),
-    ("3PL", "3pl"), ("クロスドッキング", "cross-docking"), ("モーダルシフト", "modal-shift"), ("SCM", "scm"),
-    ("在庫回転率", "inventory-turnover"), ("ピッキング", "picking"), ("ドローン配送", "drone-delivery"),
-    ("積載率", "load-factor"), ("EC 物流", "ec-logistics"), ("返品物流", "reverse-logistics"),
-    ("フォークリフト", "forklift"), ("物流費", "logistics-cost"), ("RFID", "rfid"), ("需要予測", "demand-forecast"),
-    ("TMS", "tms"), ("パレット", "pallet"), ("冷凍倉庫", "cold-storage"),
-]
 _QUERY_FORMS = ["{t} とは", "{t}", "{t} 比較", "{t} メリット", "{t} 費用", "{t} 事例", "{t} 課題"]
-_PAGE_FORMS = [
-    ("{t}とは？意味・仕組み・導入のポイントをわかりやすく解説", "/glossary/{s}"),
-    ("{t}の事例10選", "/case/{s}"),
-    ("{t}の最新動向まとめ", "/news/{s}-trend"),
-    ("{t}のツール比較", "/tools/{s}"),
-]
-
 
 def _daily(site: DemoSite, engine: Engine, d: date) -> SeoDay:
     rng = random.Random(f"{site.site_id}:{engine}:{d.isoformat()}")
@@ -109,9 +94,9 @@ def _items(site: DemoSite, engine: Engine, kind: str, r: Range, total_clicks: in
     """クエリかページの一覧（クリックの多い順）。数字は期間ごとの揺れを入れて、比べる期間との差が自然に出るようにする。"""
     base_rng = random.Random(f"{site.site_id}:{kind}")
     if kind == "query":
-        names = [form.format(t=t) for t, _ in _TOPICS for form in _QUERY_FORMS]
+        names = [form.format(t=t) for t, _ in TOPICS for form in _QUERY_FORMS]
     else:
-        names = [f"{title.format(t=t)} | {site.name}\t{path.format(s=s)}" for t, s in _TOPICS for title, path in _PAGE_FORMS]
+        names = [f"{title}\t{path}" for title, path in demo_pages(site.name)]
     base_rng.shuffle(names)
     names = names[:140]
     # クエリの表は、伏せられたクエリなどを含まないので、サイト全体より小さい
@@ -229,8 +214,8 @@ def demo_seo(
         )
     return Seo(
         engine=engine,
-        period=SeoSpan.of(current),
-        compare=SeoSpan.of(previous) if previous else None,
+        period=Span.of(current),
+        compare=Span.of(previous) if previous else None,
         data_until=until,
         sites=sites,
     )

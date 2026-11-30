@@ -69,10 +69,15 @@ export type Realtime = {
 
 export type Metric = "page_views" | "active_users";
 
+// 日付で数える画面（SEO・GA4）の期間と比べる期間（src/glance/periods.py）
+export type PeriodName = "last_7_days" | "last_28_days" | "this_month" | "last_month" | "custom";
+export type CompareName = "previous_period" | "previous_year" | "none";
+export type Span = { start: string; end: string };
+// 推移の区切り（アクセス・GA4）
+export type Bucket = "hour" | "day";
+
 // SEO（docs/01_design/technical_design.md §6.3）。Google と Bing で同じ形。Bing は掲載順位が null、クエリが空
 export type SeoEngine = "google" | "bing";
-export type SeoPeriodName = "last_7_days" | "last_28_days" | "this_month" | "last_month" | "custom";
-export type SeoCompareName = "previous_period" | "previous_year" | "none";
 
 export type SeoTotals = { clicks: number; impressions: number; position: number | null };
 export type SeoDay = SeoTotals & { date: string };
@@ -112,8 +117,8 @@ export type SeoSite = {
 
 export type Seo = {
   engine: SeoEngine;
-  period: { start: string; end: string };
-  compare: { start: string; end: string } | null; // 比べないときは null
+  period: Span;
+  compare: Span | null; // 比べないときは null
   data_until: string | null; // 取り込んだ数字がある最終日。まだ何も取り込んでいなければ null
   sites: SeoSite[];
 };
@@ -122,7 +127,6 @@ export type Seo = {
 // 回数は Cloudflare の抜き取りからの推計。時刻は日本時間の ISO 形式
 export type AccessPeriod = "last_24_hours" | "last_7_days" | "last_30_days";
 export type AccessCompare = "previous_period" | "none";
-export type AccessBucket = "hour" | "day"; // 区切り。直近24時間は1時間、7日・30日は1日
 export type AccessTotals = {
   requests: number;
   verified_bots: number; // Cloudflare が本物と確かめたボット
@@ -140,11 +144,10 @@ export type AccessSite = {
   series: AccessPoint[];
   compare_series: AccessPoint[] | null;
 };
-export type AccessSpan = { start: string; end: string };
 export type Access = {
-  period: AccessSpan;
-  compare: AccessSpan | null;
-  bucket: AccessBucket;
+  period: Span;
+  compare: Span | null;
+  bucket: Bucket;
   fetched_at: string | null; // 本物は、いちばん新しく取り込んだ時刻。まだ取り込んでいなければ null
   sites: AccessSite[];
 };
@@ -201,8 +204,71 @@ export type CrawlerItem = {
   bots: string[];
   totals: CrawlerCounts;
   compare_requests: number | null;
-  bucket: AccessBucket;
+  bucket: Bucket;
   sites: { site_id: number; name: string; requests: number; series: ItemPoint[]; compare_series: ItemPoint[] | null }[];
   statuses: StatusCount[];
   agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
+};
+
+// GA4（docs/01_design/technical_design.md §6.7）。いまはデモ（/api/demo/ga4…）だけ。
+// 数字は、言語のフィルターと「ランディングページなしを除く」を当てたあとのもの
+export type Ga4RowKind = "landing" | "page" | "country" | "event";
+// 上位に入らなかった分をまとめた行の key（ランディングページ・閲覧ページの表）
+export const OTHER_KEY = "(その他)";
+// 言語のフィルター。決まった選び方のほかは、GA4 の言語の名前（English など）で1つの言語を選ぶ
+export type Ga4Language = "all" | "japanese" | "not_japanese" | (string & {});
+// 推移・カード・流入の表の数。engagement_seconds はエンゲージメント時間（秒）の合計（滞在時間は、セッションで割って出す）
+export type Ga4Counts = { page_views: number; sessions: number; engagement_seconds: number };
+export type Ga4Point = Ga4Counts & { time: string };
+export type Ga4Totals = Ga4Counts & { users: number }; // users は延べ（日ごとの人数の足し算）
+export type Ga4Site = {
+  site_id: number;
+  name: string;
+  totals: Ga4Totals;
+  compare_totals: Ga4Totals | null;
+  series: Ga4Point[];
+  compare_series: Ga4Point[] | null;
+};
+// 流入の表（チャネル・参照元/メディア × サイト）の1行
+export type FlowRow = {
+  key: string; // チャネル（Organic Search など）・参照元/メディア（google / organic など）。GA4 の値のまま（英語）
+  totals: Ga4Counts;
+  compare_totals: Ga4Counts | null;
+  sites: (Ga4Counts & { site_id: number })[]; // 全サイト（サイトの並び順）
+};
+export type Share = { key: string; sessions: number };
+export type SiteShares = { site_id: number; device: Share[]; new_vs_returning: Share[] };
+export type Ga4 = {
+  period: Span;
+  compare: Span | null;
+  bucket: Bucket;
+  data_until: string;
+  hourly_from: string; // 1時間ごとの数字がある最初の日（期間も比べる期間もこの日から後のときだけ、1時間ごとを選べる）
+  languages: string[]; // 1つ選べる言語（期間のセッションの多い順）
+  sites: Ga4Site[];
+  channels: FlowRow[]; // セッションの多い順
+  source_medium: FlowRow[]; // セッションの多い順に100件まで
+  shares: SiteShares[]; // サイトの並び順
+};
+// 値は、ランディングページ・国はセッション、閲覧ページは PV、イベントは回数。
+// page_views・engagement_seconds はランディングページ・国だけ。site_id は「(その他)」の行だけ null
+export type Ga4Row = {
+  site_id: number | null;
+  key: string;
+  title: string | null;
+  value: number;
+  compare_value: number | null;
+  page_views: number | null;
+  engagement_seconds: number | null;
+};
+export type Ga4Rows = { kind: Ga4RowKind; rows: Ga4Row[] };
+// チャネル・参照元/メディアの行を押したときの中身（/api/demo/ga4/flows/item）
+export type FlowKind = "channel" | "source_medium";
+export type FlowPoint = { time: string; sessions: number };
+export type FlowItem = {
+  bucket: Bucket;
+  totals: Ga4Counts; // 全サイトの合計
+  compare_totals: Ga4Counts | null;
+  sites: { site_id: number; name: string; series: FlowPoint[]; compare_series: FlowPoint[] | null }[]; // 全サイト
+  landing: Ga4Row[]; // そこから入ったランディングページ（全サイト。表と同じ形）
 };

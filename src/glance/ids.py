@@ -6,13 +6,14 @@
 import re
 from typing import Annotated
 
-from fastapi import Path
+from fastapi import Path, Query
 from pydantic import Field
 
 MAX_ID = 2_147_483_647
 
 IdPath = Annotated[int, Path(ge=1, le=MAX_ID)]  # URL の中の番号
 IdField = Annotated[int, Field(ge=1, le=MAX_ID)]  # 本文の中の番号
+IdQuery = Annotated[int | None, Query(ge=1, le=MAX_ID)]  # 問い合わせの番号（省けば None）
 
 _DIGITS = re.compile(r"[0-9]{1,10}")
 

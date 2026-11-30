@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { SeriesLegend } from "@/components/series-legend";
+import { SiteName } from "@/components/site-name";
 import { formatNumber } from "@/lib/format";
 import type { OkSite } from "@/lib/types";
 
@@ -65,8 +66,7 @@ function HoverCard({ hover, colors }: { hover: Hover; colors: Map<number, string
       <ul className="space-y-1">
         {hover.event.bySite.map(({ site, count }) => (
           <li key={site.site_id} className="flex items-center gap-2">
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colors.get(site.site_id) }} />
-            <span className="text-ink-2">{site.name}</span>
+            <SiteName name={site.name} color={colors.get(site.site_id)} className="text-ink-2" />
             <span className="ml-auto pl-4 font-medium text-ink tabular-nums">{formatNumber(count)}</span>
           </li>
         ))}

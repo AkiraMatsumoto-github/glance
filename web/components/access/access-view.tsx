@@ -10,7 +10,7 @@ import { CrawlerDialog, CrawlerTable } from "@/components/access/crawler-table";
 import { ItemDialog, type OpenItem } from "@/components/access/item-dialog";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
-import { CONTROL, PageBar, PageBody } from "@/components/page-bar";
+import { LabeledSelect, PageBar, PageBody } from "@/components/page-bar";
 import { EmptySites, useSiteSelection } from "@/components/site-selection";
 import { useSync } from "@/lib/sync";
 import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
@@ -111,24 +111,15 @@ export function AccessView({ endpoint }: { endpoint: string }) {
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <h2 className="text-base font-medium">サイト別</h2>
-              <label className="flex items-center gap-2 text-ink-2">
-                <span>サイト</span>
-                <select
-                  aria-label="表示するサイト"
-                  className={CONTROL}
-                  value={siteId ?? ""}
-                  onChange={(e) => {
-                    setChosenSite(Number(e.target.value));
-                    setOpenItem(null);
-                  }}
-                >
-                  {data.sites.map((s) => (
-                    <option key={s.site_id} value={s.site_id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <LabeledSelect
+                label="サイト"
+                value={String(siteId ?? "")}
+                options={data.sites.map((s) => ({ value: String(s.site_id), label: s.name }))}
+                onChange={(value) => {
+                  setChosenSite(Number(value));
+                  setOpenItem(null);
+                }}
+              />
             </div>
 
             {detail.data && (

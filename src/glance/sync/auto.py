@@ -1,4 +1,4 @@
-"""画面を開いたときの取り込み（POST /api/sync・GET /api/sync。technical_design.md §6.5）。
+"""画面を開いたときと「更新」を押したときの取り込み（POST /api/sync・POST /api/sync/refresh・GET /api/sync。technical_design.md §6.5）。
 
 ログイン中に画面を開くと、画面が POST /api/sync を呼ぶ。紐づけ（接続設定）ごとに、その紐づけ先の取得ログが
 新しくなければ、API の中で裏で取り込む（2026-11-29 利用者の決定。毎日のタイマーは使わない）。
@@ -8,18 +8,21 @@
 - 新しく紐づけたサイト・紐づけ先を変えたサイトは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）
 - 取るのは、ログインした人の顧客のサイトだけ。顧客・ソースごとに、動かす取り込みは1つまで（ソースどうしは待たない。
   Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）
+- 「更新」を押したとき（POST /api/sync/refresh）は、その画面のソースの紐づけを、上の決まり（1日1回・10分）に関係なく全部取る
+  （2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。
+  取り込み中のソースは重ねて始めない
 - 様子（GET /api/sync）は、取り込み中のソースを返す。画面は、自分の数字のソースだけを見る（SEO は Search Console・Bing、
   アクセスは Cloudflare。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
 """
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, time, timedelta
 
 from fastapi import APIRouter, FastAPI, Request
-from pydantic import BaseModel
-from sqlalchemy import case, exists, select
+from pydantic import BaseModel, Field
+from sqlalchemy import ColumnElement, case, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glance.auth.deps import CurrentUser, Db
@@ -39,7 +42,7 @@ class SyncStatus(BaseModel):
     running: list[Source]  # この顧客の、取り込みが動いているソース（SOURCES の順）
 
 
-async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict[str, list[int]]:
+async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict[Source, list[int]]:
     """まだ取っていない紐づけ（ソースごとのサイト ID）。取得ログの紐づけ先（target）が今と同じものだけを数える。
     Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログがあれば取り終えたとみる。"""
     today = datetime.combine(now.astimezone(JST).date(), time(), JST)
@@ -50,16 +53,23 @@ async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict
         SyncRun.target == Connection.target,
         SyncRun.started_at >= since,
     )
+    return await _linked_sites(db, tenant_id, SOURCES, ~synced_recently)
+
+
+async def _linked_sites(
+    db: AsyncSession, tenant_id: int, sources: Sequence[Source], *conditions: ColumnElement[bool]
+) -> dict[Source, list[int]]:
+    """顧客の、紐づけ先のある紐づけ（ソースごとのサイト ID）。conditions で絞る。"""
     rows = await db.execute(
         select(Connection.source, Connection.site_id)
         .join(Site, Site.id == Connection.site_id)
-        .where(Site.tenant_id == tenant_id, Connection.source.in_(SOURCES), Connection.target.is_not(None), ~synced_recently)
+        .where(Site.tenant_id == tenant_id, Connection.source.in_(sources), Connection.target.is_not(None), *conditions)
         .order_by(Connection.source, Connection.site_id)
     )
-    pending: dict[str, list[int]] = {}
+    linked: dict[Source, list[int]] = {}
     for source, site_id in rows:
-        pending.setdefault(source, []).append(site_id)
-    return pending
+        linked.setdefault(source, []).append(site_id)
+    return linked
 
 
 class AutoSync:
@@ -77,14 +87,22 @@ class AutoSync:
         """まだの紐づけがあれば、ソースごとに裏で取り込みを始める（動いているソースは重ねて始めない）。
         取り込みが動いているソース（今始めたものを含む）を返す。"""
         async with self._lock:
-            busy = set(self.running(tenant_id))
             now = datetime.now(JST)
-            for source, site_ids in (await pending_sites(db, tenant_id, now)).items():
-                # サイト ID は空にしない（Syncer は空だと全サイトを取るため）
-                if source not in busy and site_ids:
-                    task = asyncio.create_task(self._run(self._make_syncer(now), source, site_ids, tenant_id))
-                    self._tasks[(tenant_id, source)] = task
-            return self.running(tenant_id)
+            return self._launch(tenant_id, now, await pending_sites(db, tenant_id, now))
+
+    async def refresh(self, db: AsyncSession, tenant_id: int, sources: Sequence[Source]) -> list[Source]:
+        """「更新」を押したとき。sources の紐づけを、取得ログに関係なく全部取る（動いているソースは重ねて始めない）。"""
+        async with self._lock:
+            return self._launch(tenant_id, datetime.now(JST), await _linked_sites(db, tenant_id, sources))
+
+    def _launch(self, tenant_id: int, now: datetime, plan: dict[Source, list[int]]) -> list[Source]:
+        busy = set(self.running(tenant_id))
+        for source, site_ids in plan.items():
+            # サイト ID は空にしない（Syncer は空だと全サイトを取るため）
+            if source not in busy and site_ids:
+                task = asyncio.create_task(self._run(self._make_syncer(now), source, site_ids, tenant_id))
+                self._tasks[(tenant_id, source)] = task
+        return self.running(tenant_id)
 
     async def _run(self, syncer: Syncer, source: Source, site_ids: list[int], tenant_id: int) -> None:
         try:
@@ -131,6 +149,15 @@ def create_auto_sync(app: FastAPI) -> AutoSync:
 @router.post("/sync")
 async def start_sync(request: Request, db: Db, user: CurrentUser) -> SyncStatus:
     return SyncStatus(running=await request.app.state.auto_sync.start(db, user.tenant_id))
+
+
+class RefreshRequest(BaseModel):
+    sources: list[Source] = Field(min_length=1)  # 「更新」を押した画面の数字のソース（アクセスは cloudflare）
+
+
+@router.post("/sync/refresh")
+async def refresh_sync(request: Request, db: Db, user: CurrentUser, body: RefreshRequest) -> SyncStatus:
+    return SyncStatus(running=await request.app.state.auto_sync.refresh(db, user.tenant_id, body.sources))
 
 
 @router.get("/sync")

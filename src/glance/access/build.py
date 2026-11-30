@@ -14,7 +14,6 @@ from glance.access.bots import OTHER_KEY, OTHER_TITLE, BotMatcher, crawler_key, 
 from glance.access.periods import Window
 from glance.access.schemas import (
     ITEM_TOP,
-    TOP,
     Access,
     AccessCrawlers,
     AccessItem,
@@ -38,6 +37,7 @@ from glance.access.schemas import (
     SiteRef,
     StatusCount,
 )
+from glance.report import TOP
 
 
 @dataclass

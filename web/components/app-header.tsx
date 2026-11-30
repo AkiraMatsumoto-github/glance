@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 // ログイン後の画面のメニュー。デモは同じ並びで、道の頭に /demo を付ける（DEMO_NAV）
 export const NAV = [
   { href: "/", label: "リアルタイム" },
+  { href: "/ga4", label: "GA4" },
   { href: "/seo", label: "SEO" },
   { href: "/access", label: "アクセス" },
   { href: "/settings/sites", label: "サイト設定" },

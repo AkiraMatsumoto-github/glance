@@ -69,7 +69,7 @@ glance/
 │   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、Cloudflare は cloudflare.py、取得ログは common.py。sitemap.py・values.py）
 │   └── db/             # テーブルの定義、接続
 ├── migrations/         # Alembic
-├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・access・sites と共通の部品）、lib/（API・データの取り方・型・書式・SEO の計算）
+├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・access・ga4・sites と共通の部品）、lib/（API・データの取り方・型・書式・指標の計算）
 ├── tests/              # pytest。e2e/ は画面の自動テスト（ブラウザで動かす。GLANCE_E2E=1 のときだけ）
 └── docs/
 （VPS に出すときに deploy/・scripts/ を足す。§8・§10）
@@ -144,6 +144,7 @@ glance/
 | `POST /api/sync`・`GET /api/sync` | 画面を開いたときの取り込み。POST はまだの紐づけがあれば裏で取り込みを始め、GET は様子を聞く。どちらも `{"running": [取り込み中のソース]}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
 | `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
+| `GET /api/demo/ga4`・`/api/demo/ga4/rows`・`/api/demo/ga4/flows/item` | GA4 の画面のデモ用のダミー（§6.7）。ログイン不要 |
 | `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
@@ -195,7 +196,7 @@ glance/
 - ログイン不要。デモの SEO の画面（[screen_design.md](screen_design.md) §6・§7）が使う。本物の `GET /api/seo`（§6.5）と、引数・応答の形を同じにする（画面は取り元だけを変えて同じ部品を使う）。
 - 応答の形は `glance/seo/schemas.py` のモデルで、本物とデモで共通。
 - 数字は `glance/seo/demo.py` が、サイト・日付・期間から決まる形で作る（同じ条件なら同じ数字）。DB・Google・Bing・利用者のデータには触れない（テストで確かめる）。サイトは「デモサイト A〜E」。
-- 期間と比べる期間の解釈は `glance/seo/periods.py`（[api_design.md](api_design.md) §1 と同じ。本物でも使う）。
+- 期間と比べる期間の解釈は `glance/periods.py`（[api_design.md](api_design.md) §1 と同じ。本物でも、GA4 の画面（§6.7）でも使う）。
 
 引数:
 
@@ -348,6 +349,30 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - `GET /api/access/crawlers/item?key=`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。無ければ 404。表・中身・推移の数はそろう。
 - デモは、Radar の一覧から使う分だけを写した `glance/access/radar_bots_demo.py` を使う（Cloudflare に触れないため）。本物は、取り込みで1日1回 Radar から取って `radar_bots` に置いた一覧を使う（[data_sources.md](data_sources.md) §8）。
 - ダミーは、サイトと時刻（1時間ごと）から決まる。期間は今からさかのぼるので、仕込んだ場面（[screen_design.md](screen_design.md) §9）はいつ開いても期間に入る。
+
+### 6.7 GA4 のデモ（`GET /api/demo/ga4…`）
+
+`glance/ga4/`（型は `schemas.py`、応答の組み立ては `build.py`（本物とデモで共通）、ダミーの数は `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §10、表は [database_design.md](database_design.md) §3。
+いまはデモだけ（2026-11-30 利用者の決定。画面の見た目を先に決め、取り込みと本物の API はその後に作る）。本物も同じ形で返し、数をどこから取るかだけを変える。
+
+- 引数はどれも `period`・`compare`・`start`・`end`（§6.3 と同じ。`glance/periods.py`）と、`language`・`exclude_no_landing`。
+  - `language`（言語のフィルター。既定 `japanese`）: `all`（すべて）・`japanese`（日本語）・`not_japanese`（日本語以外）か、GA4 の言語の名前（`English` など。その言語だけ）。カード・推移・チャネル・内訳・表の全部に効く（`build.py` の `language_matches`）。
+  - `exclude_no_landing`（既定 `true`）: ランディングページが `(not set)` のセッション（ページを見ていない）を除く。
+- `GET /api/demo/ga4?bucket=day|hour`: `{"period", "compare", "bucket", "data_until", "hourly_from", "languages", "sites", "channels", "source_medium", "shares"}`。
+  - `sites[]`: `{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}`。`totals`（カード）は `{"page_views", "sessions", "engagement_seconds", "users"}`（ユーザーは延べ。`engagement_seconds` はエンゲージメント時間の合計（秒）。PV/セッション・滞在時間は画面で割って出す）、`series`（推移）は区切り（`time`。日本時間）ごとの、ユーザーを除いた同じ形。比べる期間は、何番目の区切りかでそろえる。
+  - `bucket=hour` は、期間も比べる期間も `hourly_from`（1時間ごとの数字がある最初の日。`data_until` の13日前。1時間ごとの表は直近14日だけ持つ）から後のときだけ。外れたら 400（`invalid_period`）。
+  - `languages`: 言語のフィルターで1つ選べる言語（期間のセッションの多い順）。
+  - `channels[]`・`source_medium[]`（流入の表）: `{"key", "totals", "compare_totals", "sites"}`。`key` はチャネル・参照元/メディア（GA4 の値のまま）。`totals`・`sites[]` は `{"page_views", "sessions", "engagement_seconds"}`（推移の区切りと同じ形）。セッションの多い順に100件まで、`sites` は全サイト（サイトの並び順。来ていなければ 0）。
+  - `shares[]`: サイトごとの `{"site_id", "device", "new_vs_returning"}`（割合の帯）。どれも `[{"key", "sessions"}]`（多い順。`key` は GA4 の値のまま）。
+- `GET /api/demo/ga4/rows?kind=landing|page|country|event&site=`: `{"kind", "rows": [{"site_id", "key", "title", "value", "compare_value", "page_views", "engagement_seconds"}]}`。
+  - `site` を省くと全サイト。無いサイトは 404。
+  - `value` は、ランディングページ・国はセッション、閲覧ページは PV、イベントは回数。`page_views`・`engagement_seconds` はランディングページ・国だけ（ほかは `null`）。`key` はパス・国のコード（`JP` など。名前は画面で付ける）・イベント名。`title` はページのタイトル。
+  - 多い順に100件と、取り込みで上位300に入らなかった分を全サイトで足した `(その他)` の1行（`site_id` は `null`）。`compare_value` は、比べないとき `null`、比べる期間に無ければ 0。
+- `GET /api/demo/ga4/flows/item?kind=channel|source_medium&key=&bucket=day|hour`: チャネル・参照元/メディアの行を押したときの中身。`{"bucket", "totals", "compare_totals", "sites": [{"site_id", "name", "series", "compare_series"}], "landing"}`。
+  - `totals` は流入の表の行と同じ形（全サイトの合計）。`series` は区切りごとの `{"time", "sessions"}`（区切りの決まりは `GET /api/demo/ga4` と同じ）。
+  - `landing` は、そこから入ったランディングページ（全サイト。`/rows?kind=landing` の行と同じ形）。
+  - 期間にセッションが無ければ 404。
+- デモの数は、サイト・日付から決まる（同じ条件なら同じ数）。言語のフィルターと「ランディングページなしを除く」は、言語・ランディングページなしの割合で数を減らして表す。`data_until` は前日。
 
 ## 7. 画面（Next.js）
 

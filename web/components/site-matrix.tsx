@@ -1,0 +1,90 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import { SiteName } from "@/components/site-name";
+import { Empty, OPEN_ROW, OpenButton } from "@/components/table-parts";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { NUM, cn } from "@/lib/utils";
+
+// 行 × サイトの表（docs/01_design/screen_design.md §9・§10）。行はアクセスのクローラー・GA4 のチャネル、列は各サイトと合計と「前と比べて」。
+// 「前と比べて」は、どの指標でも出す（指標で列の数が変わると、名前の列の幅が変わるため。2026-11-29）
+
+type Site = { site_id: number; name: string };
+
+// 数のセル。0 と「—」は薄くし、数のあるところに目が行くようにする
+function ValueCell({ value, format, className }: { value: number | null; format: (value: number) => string; className?: string }) {
+  return (
+    <TableCell className={cn(NUM, (value === null || value === 0) && "text-ink-3", className)}>
+      {value === null ? "—" : format(value)}
+    </TableCell>
+  );
+}
+
+export function SiteMatrix<R>({
+  head,
+  sites,
+  colors,
+  rows,
+  rowKey,
+  label,
+  value,
+  total,
+  format,
+  change,
+  empty,
+  onOpen,
+}: {
+  head: string; // 名前の列の見出し
+  sites: Site[];
+  colors: Map<number, string>;
+  rows: R[]; // 並べた順
+  rowKey: (row: R) => string;
+  label: (row: R) => { name: string; sub?: string }; // 名前と、その下の小さな字（ホバーで全文）
+  value: (row: R, siteId: number) => number | null; // null は「—」（割合で、元の数が 0 のとき）
+  total: (row: R) => number | null;
+  format: (value: number) => string;
+  change: ((row: R) => string | null) | null; // 比べないときは null（列を出さない）
+  empty: ReactNode;
+  onOpen?: (row: R) => void; // 行を押すと中身を開く表だけ
+}) {
+  if (rows.length === 0) return <Empty>{empty}</Empty>;
+  return (
+    <Table className="min-w-[960px] table-fixed">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-10 pl-4">#</TableHead>
+          <TableHead>{head}</TableHead>
+          {sites.map((s) => (
+            <TableHead key={s.site_id} className={`w-28 ${NUM}`}>
+              <span className="flex justify-end">
+                <SiteName name={s.name} color={colors.get(s.site_id)} />
+              </span>
+            </TableHead>
+          ))}
+          <TableHead className={`w-24 ${NUM}`}>合計</TableHead>
+          {change && <TableHead className={`w-24 ${NUM} pr-4`}>前と比べて</TableHead>}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row, i) => {
+          const { name, sub } = label(row);
+          return (
+            <TableRow key={rowKey(row)} className={onOpen && OPEN_ROW} onClick={onOpen && (() => onOpen(row))}>
+              <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
+              <TableCell title={sub ? `${name}\n${sub}` : name}>
+                {onOpen ? <OpenButton>{name}</OpenButton> : <div className="truncate font-medium">{name}</div>}
+                {sub && <div className="truncate text-xs text-ink-3">{sub}</div>}
+              </TableCell>
+              {sites.map((s) => (
+                <ValueCell key={s.site_id} value={value(row, s.site_id)} format={format} />
+              ))}
+              <ValueCell value={total(row)} format={format} className={cn("font-medium", !change && "pr-4")} />
+              {change && <TableCell className={`${NUM} pr-4 text-ink-2`}>{change(row) ?? "—"}</TableCell>}
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
+}

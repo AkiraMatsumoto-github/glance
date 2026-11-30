@@ -5,7 +5,7 @@
 ドメインの .example は、例のために取ってあるもので実在しない。DB・Google・Bing・利用者のデータには触れない。
 """
 
-from glance.errors import AppError
+from glance.errors import site_not_found
 from glance.google.fake import DEMO_SITES, demo_domain
 
 NOT_ADDED = ("900000006", "デモサイト F")
@@ -69,7 +69,7 @@ def accounts() -> list[dict]:
 def gsc_choice(site_id: int) -> dict:
     site = next((s for s in sites() if s["id"] == site_id), None)
     if site is None:
-        raise AppError(404, "not_found", "サイトが見つかりません")
+        raise site_not_found()
     return {
         "current": site["links"]["gsc_site_url"],
         "suggested": _gsc_match(site["ga4_property_id"]),

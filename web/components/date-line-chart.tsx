@@ -3,10 +3,11 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TooltipContentProps } from "recharts";
 
+import { SiteName } from "@/components/site-name";
 import { TOTAL_COLOR, TOTAL_KEY, formatDate, formatShortDate } from "@/lib/format";
 
 // 区切りごとの折れ線（docs/01_design/screen_design.md §5・§7・§9、design_guideline.md §5）。
-// SEO の日ごとの推移とインデックスの節、アクセスの画面の推移（1時間・1日。目盛りとカードの見出しの書き方を渡す）で使う。
+// 推移の節（SEO・アクセス・GA4。trend-section.tsx）、SEO のインデックスの節、クローラーの中身で使う（1時間・1日。目盛りとカードの見出しの書き方を渡す）。
 // 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード。比べる期間は、同じ色の薄い破線で重ねる
 
 // 比べる期間の破線の濃さ。この期間の線より目立たないよう薄くする（凡例の破線もこれに合わせる）
@@ -23,7 +24,7 @@ export type Series = {
   total?: boolean; // 合計。ホバーのカードで区切って最後に出す
 };
 
-type ChartProps = {
+export type ChartProps = {
   rows: DateRow[];
   series: Series[];
   title: string; // ホバーのカードの見出し（指標の名前）
@@ -109,10 +110,7 @@ function TooltipCard({ active, payload, series, title, format, headFormat = date
           {series.map((s) => (
             <tr key={s.key} className={s.total ? "border-t font-medium text-ink" : undefined}>
               <td className="py-0.5">
-                <span className="flex items-center gap-2">
-                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
-                  <span className={s.total ? undefined : "text-ink-2"}>{s.name}</span>
-                </span>
+                <SiteName name={s.name} color={s.color} className={s.total ? undefined : "text-ink-2"} />
               </td>
               <td className="pl-4 text-right font-medium text-ink">{value(s.key)}</td>
               {hasCompare && <td className="pl-4 text-right text-ink-2">{value(s.compareKey)}</td>}

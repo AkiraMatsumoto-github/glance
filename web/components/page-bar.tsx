@@ -24,6 +24,33 @@ export function PageBody({ children }: { children: ReactNode }) {
 // 固定バーの選択（期間・比べるなど）の見た目
 export const CONTROL = "h-8 rounded-md border bg-surface px-2 text-sm text-ink";
 
+// 名前つきの選択（固定バーの期間・比べる・言語と、表のサイト）。スマホでは1行に収めるため、名前は読み上げだけにする
+export function LabeledSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-ink-2">
+      <span className="max-sm:sr-only">{label}</span>
+      {/* 読み上げの名前は label だけにする（label の中の文字だと、選択肢の文字まで名前に入る） */}
+      <select aria-label={label} className={CONTROL} value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 // SEO・アクセスの固定バーの並べ方。PC は「左の操作｜右の更新」の下に実際の期間、スマホは操作で1行を使い、「更新」は2行目の右に回す
 export const BAR_GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 [grid-template-areas:'controls_controls'_'range_refresh'] sm:[grid-template-areas:'controls_refresh'_'range_range']";

@@ -206,7 +206,6 @@ class FakeGoogleClient:
     async def realtime_top_pages(self, property_id: str, limit: int) -> list[PageRow]:
         await self._wait()
         self._check_error(property_id)
-        name, _ = self._property(property_id)
         total = sum(r.page_views for r in self._minutes(property_id))
         rng = random.Random(f"{property_id}:{int(self._clock() // 60)}:pages")
         topics = rng.sample(_TOPICS, k=min(limit, len(_TOPICS)))
@@ -217,7 +216,8 @@ class FakeGoogleClient:
             if share == 0:
                 break
             remaining -= share
-            title = rng.choice(_TITLE_FORMS).format(t=topic) + f" | {name}"
+            # 題にサイト名を付けない（デモの画面にも出るので、ダミーのプロパティの名前（実在のサイト名）を出さない）
+            title = rng.choice(_TITLE_FORMS).format(t=topic)
             rows.append(PageRow(title, share, max(1, round(share * rng.uniform(0.6, 0.9)))))
         rows.sort(key=lambda r: r.page_views, reverse=True)
         return rows[:limit]

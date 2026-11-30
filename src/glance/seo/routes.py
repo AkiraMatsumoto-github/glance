@@ -8,10 +8,10 @@ from datetime import date, datetime
 from fastapi import APIRouter
 
 from glance.auth.deps import CurrentUser, Db
-from glance.errors import AppError
 from glance.jst import JST
+from glance.periods import CompareName, PeriodError, PeriodName
 from glance.seo.demo import demo_seo
-from glance.seo.periods import CompareName, Engine, PeriodError, PeriodName
+from glance.seo.periods import Engine
 from glance.seo.schemas import Seo
 from glance.seo.service import seo_report
 
@@ -31,7 +31,7 @@ async def seo(
     try:
         return await seo_report(db, user.tenant_id, engine, period, compare, datetime.now(JST).date(), start, end)
     except PeriodError as e:
-        raise AppError(400, "invalid_period", str(e)) from e
+        raise e.app_error() from e
 
 
 @router.get("/demo/seo")
@@ -46,4 +46,4 @@ async def demo(
     try:
         return demo_seo(engine, period, compare, datetime.now(JST).date(), start, end)
     except PeriodError as e:
-        raise AppError(400, "invalid_period", str(e)) from e
+        raise e.app_error() from e

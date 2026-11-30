@@ -7,10 +7,8 @@ import datetime as dt
 
 from pydantic import BaseModel
 
-from glance.seo.periods import Engine, Range
-
-TOP = 100  # クエリ・ページは、サイトごとにクリックの多い順に100件まで
-
+from glance.report import Span
+from glance.seo.periods import Engine
 
 class SeoTotals(BaseModel):
     clicks: int
@@ -80,18 +78,9 @@ class SeoSite(BaseModel):
     index: SeoIndex
 
 
-class SeoSpan(BaseModel):
-    start: dt.date
-    end: dt.date
-
-    @classmethod
-    def of(cls, r: Range) -> "SeoSpan":
-        return cls(start=r.start, end=r.end)
-
-
 class Seo(BaseModel):
     engine: Engine
-    period: SeoSpan
-    compare: SeoSpan | None
+    period: Span
+    compare: Span | None
     data_until: dt.date | None  # 取り込んだ数字がある最終日。まだ何も取り込んでいなければ None（デモはいつもある）
     sites: list[SeoSite]

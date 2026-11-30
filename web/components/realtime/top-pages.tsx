@@ -1,3 +1,4 @@
+import { SiteName } from "@/components/site-name";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
 import type { OkSite } from "@/lib/types";
@@ -37,10 +38,7 @@ export function TopPages({ sites, colors }: { sites: OkSite[]; colors: Map<numbe
               {row.title}
             </TableCell>
             <TableCell>
-              <span className="flex items-center gap-2 truncate">
-                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colors.get(row.site.site_id) }} />
-                <span className="truncate">{row.site.name}</span>
-              </span>
+              <SiteName name={row.site.name} color={colors.get(row.site.site_id)} />
             </TableCell>
             <TableCell className={NUM}>{formatNumber(row.page_views)}</TableCell>
             <TableCell className={`${NUM} pr-4`}>{formatNumber(row.active_users)}</TableCell>

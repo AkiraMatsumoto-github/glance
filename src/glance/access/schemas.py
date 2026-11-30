@@ -11,13 +11,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from glance.report import Bucket
+
 AccessPeriod = Literal["last_24_hours", "last_7_days", "last_30_days"]
 AccessCompare = Literal["previous_period", "none"]
-Bucket = Literal["hour", "day"]  # グラフの1つの区切り。直近24時間は1時間、7日・30日は1日
 SecurityAction = Literal["block", "challenge"]  # Cloudflare がしたこと（ブロック・チャレンジを出した）
 ItemKind = Literal["agent", "page"]  # 押した行の種類（UA・ページ。IP は取らない。2026-11-29 利用者の決定）
 
-TOP = 100  # 表は、多い順に100件まで
 ITEM_TOP = 10  # 行の中身の「来たページ」「来た UA」は、多い順に10件まで
 
 

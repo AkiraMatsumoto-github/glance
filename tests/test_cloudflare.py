@@ -363,6 +363,51 @@ async def test_open_syncs_cloudflare_every_ten_minutes(app: FastAPI, logged_in: 
     assert _count(database_url, runs) == first + 2  # 1日ごと・1時間ごと（ボットの一覧は1日1回）
 
 
+
+class NoPermission(FakeCloudflareClient):
+    """権限の足りないトークン（数を聞くと断られる）。"""
+
+    async def traffic(self, token: str, zone: Zone, start: datetime, end: datetime, *, hourly: bool, top: int) -> Traffic:
+        raise CloudflareTokenInvalid()
+
+async def test_refresh_syncs_even_within_ten_minutes(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    await linked_site(logged_in)
+    await add_site(logged_in, "900000002", "sc-domain:logishift.example")
+    await logged_in.post("/api/sync", json={})
+    await app.state.auto_sync.wait()
+    runs = "SELECT count(*) FROM sync_runs WHERE source = '{}'"
+    cloudflare, gsc = _count(database_url, runs.format("cloudflare")), _count(database_url, runs.format("gsc"))
+    # 画面を開いただけでは10分たつまで取らないが、「更新」を押せばすぐ取る。頼んだソース（アクセスの Cloudflare）だけ
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": ["cloudflare"]}
+    await app.state.auto_sync.wait()
+    assert _count(database_url, runs.format("cloudflare")) == cloudflare + 2  # 1日ごと・1時間ごと（ボットの一覧は1日1回）
+    assert _count(database_url, runs.format("gsc")) == gsc
+
+
+async def test_refresh_retries_after_failure(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    # トークンの権限が足りずに失敗した後、直して「更新」を押すと、10分待たずに取り直す（2026-11-30 利用者の指摘）
+    await linked_site(logged_in)
+    good = app.state.cloudflare_client
+    app.state.cloudflare_client = NoPermission()
+    await logged_in.post("/api/sync", json={})
+    await app.state.auto_sync.wait()
+    assert _count(database_url, "SELECT count(*) FROM cf_site_stats") == 0
+    app.state.cloudflare_client = good
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": ["cloudflare"]}
+    await app.state.auto_sync.wait()
+    assert _count(database_url, "SELECT count(*) FROM cf_site_stats") > 0
+
+
+async def test_refresh_needs_sources_and_login(client: AsyncClient, logged_in: AsyncClient) -> None:
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": []})).status_code == 422
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).status_code == 422
+    # 紐づけが無ければ何も始めない
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
+    client.cookies.clear()
+    assert (await client.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).status_code == 401
+
 class Gated(FakeCloudflareClient):
     """数を聞くと、gate が開くまで待つ（取り込み中のままにする）。"""
 

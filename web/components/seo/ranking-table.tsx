@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Segmented } from "@/components/segmented";
 import { SelectPrompt } from "@/components/site-selection";
 import { SeriesLegend } from "@/components/series-legend";
+import { SiteName } from "@/components/site-name";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
@@ -148,10 +149,7 @@ export function RankingTable({
                     {row.path && <div className="truncate text-xs text-ink-3">{row.path}</div>}
                   </TableCell>
                   <TableCell>
-                    <span className="flex items-center gap-2 truncate">
-                      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colors.get(row.site.site_id) }} />
-                      <span className="truncate">{row.site.name}</span>
-                    </span>
+                    <SiteName name={row.site.name} color={colors.get(row.site.site_id)} />
                   </TableCell>
                   <TableCell className={NUM}>{formatNumber(row.clicks)}</TableCell>
                   {hasCompare && (

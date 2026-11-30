@@ -1,15 +1,14 @@
 "use client";
 
-import type { ReactNode } from "react";
-
-import { AgentCell, DialogResult, OPEN_ROW, StatusTable, VerifiedCell } from "@/components/access/parts";
+import { AgentCell, StatusTable, VerifiedCell } from "@/components/access/parts";
+import { DataDialog, DialogBlock } from "@/components/data-dialog";
+import { OPEN_ROW } from "@/components/table-parts";
 import { Stat } from "@/components/selectable-card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { bucketFormat, formatCountChange, verifiedLabel } from "@/lib/access-metrics";
+import { verifiedLabel } from "@/lib/access-metrics";
+import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import { formatNumber } from "@/lib/format";
-import type { AccessBucket, AccessItem, AccessItemKind } from "@/lib/types";
-import { useData } from "@/lib/use-data";
+import type { Bucket, AccessItem, AccessItemKind } from "@/lib/types";
 import { NUM } from "@/lib/utils";
 
 // 表の行（UA・ページ）を押したときの中身（docs/01_design/screen_design.md §9）。
@@ -17,18 +16,9 @@ import { NUM } from "@/lib/utils";
 
 export type OpenItem = { kind: AccessItemKind; value: string };
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium">{title}</h3>
-      {children}
-    </div>
-  );
-}
-
 // 時間ごとの回数の小さな棒。区切りごとに薄い枠を敷き、0 の区切りも空いた枠として見せる（棒を詰めない。2026-11-29 利用者の指摘）。
 // 値は読み上げ用に、いちばん多い区切りを文で添える
-function Bars({ item, bucket }: { item: AccessItem; bucket: AccessBucket }) {
+function Bars({ item, bucket }: { item: AccessItem; bucket: Bucket }) {
   const max = Math.max(1, ...item.series.map((p) => p.requests));
   const peak = item.series.reduce((a, b) => (b.requests > a.requests ? b : a), item.series[0]);
   const { slot } = bucketFormat(bucket);
@@ -59,7 +49,7 @@ function Bars({ item, bucket }: { item: AccessItem; bucket: AccessBucket }) {
   );
 }
 
-function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBucket; onOpen: (next: OpenItem) => void }) {
+function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: Bucket; onOpen: (next: OpenItem) => void }) {
   const t = item.totals;
   const { slot, unit } = bucketFormat(bucket);
   return (
@@ -76,18 +66,18 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBuc
         <Stat label="最後に来た" value={slot(item.last_seen)} size="sm" />
       </div>
 
-      <Block title={`${unit}の回数`}>
+      <DialogBlock title={`${unit}の回数`}>
         <Bars item={item} bucket={bucket} />
-      </Block>
+      </DialogBlock>
 
       {item.statuses.length > 0 && (
-        <Block title="返したステータス">
+        <DialogBlock title="返したステータス">
           <StatusTable statuses={item.statuses} />
-        </Block>
+        </DialogBlock>
       )}
 
       {item.agents.length > 0 && (
-        <Block title="UA">
+        <DialogBlock title="UA">
           {/* サイト別の UA の表と同じ形。行を押すと、その UA の中身に移る */}
           <Table className="table-fixed">
             <TableHeader>
@@ -107,11 +97,11 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBuc
               ))}
             </TableBody>
           </Table>
-        </Block>
+        </DialogBlock>
       )}
 
       {item.pages.length > 0 && (
-        <Block title="ページ">
+        <DialogBlock title="ページ">
           <Table>
             <TableHeader>
               <TableRow>
@@ -130,7 +120,7 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: AccessBuc
               ))}
             </TableBody>
           </Table>
-        </Block>
+        </DialogBlock>
       )}
 
     </div>
@@ -147,29 +137,22 @@ export function ItemDialog({
 }: {
   baseUrl: string; // …/sites/{id}
   query: string; // 期間・比べる
-  bucket: AccessBucket;
+  bucket: Bucket;
   open: OpenItem | null;
   onOpen: (next: OpenItem) => void;
   onClose: () => void;
 }) {
-  const url = open ? `${baseUrl}/item?${new URLSearchParams({ kind: open.kind, value: open.value })}&${query}` : null;
-  const result = useData<AccessItem>(url);
-  const item = result?.data;
   return (
-    <Dialog open={open !== null} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="break-all">{item?.title ?? open?.value ?? ""}</DialogTitle>
-          <DialogDescription>
-            {open?.kind === "agent"
-              ? item?.verified
-                ? `UA（ボット判定: ${verifiedLabel(item.verified)}）`
-                : "UA"
-              : "ページ"}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogResult result={result}>{(data) => <Content item={data} bucket={bucket} onOpen={onOpen} />}</DialogResult>
-      </DialogContent>
-    </Dialog>
+    <DataDialog<AccessItem>
+      url={open ? `${baseUrl}/item?${new URLSearchParams({ kind: open.kind, value: open.value })}&${query}` : null}
+      size="md"
+      title={(item) => item?.title ?? open?.value ?? ""}
+      description={(item) =>
+        open?.kind === "agent" ? (item?.verified ? `UA（ボット判定: ${verifiedLabel(item.verified)}）` : "UA") : "ページ"
+      }
+      onClose={onClose}
+    >
+      {(item) => <Content item={item} bucket={bucket} onOpen={onOpen} />}
+    </DataDialog>
   );
 }

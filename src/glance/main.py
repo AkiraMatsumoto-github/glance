@@ -23,6 +23,7 @@ from glance.cloudflare.routes import router as cloudflare_router
 from glance.config import Settings
 from glance.db.session import create_engine, create_sessionmaker
 from glance.errors import AppError, app_error_handler
+from glance.ga4.routes import router as ga4_router
 from glance.google.factory import GoogleFactory
 from glance.logs import quiet_secret_logs
 from glance.realtime.routes import router as realtime_router
@@ -139,6 +140,7 @@ def create_app(
     app.include_router(cloudflare_router)
     app.include_router(realtime_router)
     app.include_router(seo_router)
+    app.include_router(ga4_router)
     app.include_router(access_router)
     app.include_router(sync_router)
 

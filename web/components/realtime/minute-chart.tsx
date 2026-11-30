@@ -3,6 +3,7 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TooltipContentProps } from "recharts";
 
+import { SiteName } from "@/components/site-name";
 import { TOTAL_COLOR, TOTAL_KEY, formatCompact, formatNumber } from "@/lib/format";
 import type { Metric, OkSite } from "@/lib/types";
 
@@ -31,15 +32,13 @@ function TooltipCard({ active, payload, label, sites, colors, metric, showTotal 
       <ul className="space-y-1">
         {sites.map((site) => (
           <li key={site.site_id} className="flex items-center gap-2">
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colors.get(site.site_id) }} />
-            <span className="text-ink-2">{site.name}</span>
+            <SiteName name={site.name} color={colors.get(site.site_id)} className="text-ink-2" />
             <span className="ml-auto pl-4 font-medium text-ink tabular-nums">{value(`s${site.site_id}`)}</span>
           </li>
         ))}
         {showTotal && (
           <li className="mt-1 flex items-center gap-2 border-t pt-1.5">
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: TOTAL_COLOR }} />
-            <span className="font-medium text-ink">合計</span>
+            <SiteName name="合計" color={TOTAL_COLOR} className="font-medium text-ink" />
             <span className="ml-auto pl-4 font-medium text-ink tabular-nums">{value(TOTAL_KEY)}</span>
           </li>
         )}

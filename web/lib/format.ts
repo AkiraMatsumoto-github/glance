@@ -122,3 +122,18 @@ export function formatDaySlot(iso: string): string {
   const p = partsOf(iso);
   return `${p.month}月${p.day}日（${p.weekday}）`;
 }
+
+// 国の名前（JP → 日本）。国のコードでないもの（(not set) など）は「不明」
+const regionNames = new Intl.DisplayNames(["ja"], { type: "region" });
+
+export function countryName(code: string): string {
+  if (!/^[A-Z]{2}$/.test(code)) return "不明";
+  return regionNames.of(code) ?? code;
+}
+
+// 時間（65 → 1分05秒、42 → 42秒）
+export function formatDuration(seconds: number): string {
+  const s = Math.round(seconds);
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m}分${String(s % 60).padStart(2, "0")}秒` : `${s}秒`;
+}

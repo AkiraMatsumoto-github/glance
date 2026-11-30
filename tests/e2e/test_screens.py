@@ -51,9 +51,45 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_role("heading", name="python-requests/2.32.3")).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    page.get_by_label("表示するサイト").select_option(label="デモサイト B")
+    page.get_by_label("サイト", exact=True).select_option(label="デモサイト B")
     _idle(page)
     expect(page.get_by_role("button", name="curl/8.5.0")).to_be_visible(timeout=20_000)
+
+    # GA4: 全サイトの様子（カード・推移・チャネル・内訳）と、ページ・国・イベントの表（国とイベントは別々の表）
+    page.get_by_role("navigation").get_by_role("link", name="GA4").click()
+    expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
+    _idle(page)
+    headings = page.get_by_role("heading", level=2).all_inner_texts()
+    assert headings[:3] == ["推移", "チャネル", "参照元/メディア"]
+    assert headings[-3:] == ["ページ", "国", "イベント"]
+    channels = page.locator("section").filter(has=page.get_by_role("heading", name="チャネル"))
+    expect(channels.get_by_role("cell", name="Organic Search")).to_be_visible()
+    # チャネル・参照元/メディアの行を押すと、サイトごとの推移と、そこから入ったランディングページが出る
+    channels.get_by_role("row").filter(has_text="Organic Search").get_by_role("cell").nth(3).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="サイトごとの推移（1日ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_role("columnheader", name="ページ（タイトル / パス）")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    page.get_by_role("button", name="chatgpt.com / referral").click()
+    expect(dialog.get_by_text("参照元/メディア", exact=True)).to_be_visible(timeout=20_000)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    # 1時間ごとは、比べる期間も直近14日に入るときだけ（直近28日は押せない。直近7日を前の期間と比べるときは押せる）
+    hourly = page.get_by_role("button", name="1時間ごと")
+    expect(hourly).to_be_disabled()
+    page.get_by_label("期間", exact=True).select_option("last_7_days")
+    _idle(page)
+    hourly.click()
+    _idle(page)
+    expect(hourly).to_have_attribute("aria-pressed", "true")
+    # 表は、全サイト（サイトの列あり）から1つのサイトに絞れる。国は日本語の名前で出す
+    others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))
+    expect(others.get_by_role("columnheader", name="サイト")).to_be_visible()
+    others.get_by_label("サイト", exact=True).select_option(label="デモサイト B")
+    _idle(page)
+    expect(others.get_by_role("columnheader", name="サイト")).to_have_count(0)
+    expect(others.get_by_role("cell", name="日本", exact=True)).to_be_visible()
 
     # サイト設定は見るだけ
     page.get_by_role("navigation").get_by_role("link", name="サイト設定").click()

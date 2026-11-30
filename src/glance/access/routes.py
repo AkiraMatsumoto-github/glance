@@ -29,9 +29,10 @@ from glance.access.schemas import (
 )
 from glance.access.service import access_crawler, access_crawlers, access_item, access_overview, access_site
 from glance.auth.deps import CurrentUser, Db
-from glance.errors import AppError
+from glance.errors import AppError, site_not_found
 from glance.ids import IdPath
 from glance.jst import JST
+from glance.query import ShortText
 
 router = APIRouter(prefix="/api")
 
@@ -41,8 +42,6 @@ def _now() -> datetime:
 
 
 Value = Annotated[str, Query(min_length=1, max_length=2000)]
-Key = Annotated[str, Query(min_length=1, max_length=200)]
-SITE_NOT_FOUND = "サイトが見つかりません"
 ITEM_NOT_FOUND = "この期間に、その UA・ページのリクエストはありません"
 CRAWLER_NOT_FOUND = "この期間に、そのクローラーのリクエストはありません"
 
@@ -67,7 +66,7 @@ async def real_site(
 ) -> AccessSiteDetail:
     detail = await access_site(db, user.tenant_id, site_id, period, compare, _now())
     if detail is None:
-        raise AppError(404, "not_found", SITE_NOT_FOUND)
+        raise site_not_found()
     return detail
 
 
@@ -96,7 +95,7 @@ async def real_crawlers(
 
 @router.get("/access/crawlers/item")
 async def real_crawler(
-    key: Key,
+    key: ShortText,
     db: Db,
     user: CurrentUser,
     period: AccessPeriod = "last_24_hours",
@@ -120,7 +119,7 @@ async def overview(period: AccessPeriod = "last_24_hours", compare: AccessCompar
 async def site(site_id: int, period: AccessPeriod = "last_24_hours", compare: AccessCompare = "previous_period") -> AccessSiteDetail:
     detail = demo_access_site(site_id, period, compare, _now())
     if detail is None:
-        raise AppError(404, "not_found", SITE_NOT_FOUND)
+        raise site_not_found()
     return detail
 
 
@@ -145,7 +144,7 @@ async def crawlers(period: AccessPeriod = "last_24_hours", compare: AccessCompar
 
 @router.get("/demo/access/crawlers/item")
 async def crawler(
-    key: Key,
+    key: ShortText,
     period: AccessPeriod = "last_24_hours",
     compare: AccessCompare = "previous_period",
 ) -> CrawlerItem:

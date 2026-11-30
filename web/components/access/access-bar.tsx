@@ -1,6 +1,6 @@
 "use client";
 
-import { BAR_GRID, CONTROL, RefreshArea } from "@/components/page-bar";
+import { BAR_GRID, LabeledSelect, RefreshArea } from "@/components/page-bar";
 import { COMPARES, PERIODS } from "@/lib/access-metrics";
 import { formatDateTime, formatTime } from "@/lib/format";
 import type { Access, AccessCompare, AccessPeriod } from "@/lib/types";
@@ -38,35 +38,8 @@ export function AccessBar({
   return (
     <div className={BAR_GRID}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 [grid-area:controls] sm:gap-x-5">
-        <label className="flex items-center gap-2 text-ink-2">
-          {/* スマホでは1行に収めるため、名前は読み上げだけにする */}
-          <span className="max-sm:sr-only">期間</span>
-          <select
-            className={CONTROL}
-            value={filter.period}
-            onChange={(e) => onChange({ period: e.target.value as AccessPeriod })}
-          >
-            {PERIODS.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-ink-2">
-          <span className="max-sm:sr-only">比べる</span>
-          <select
-            className={CONTROL}
-            value={filter.compare}
-            onChange={(e) => onChange({ compare: e.target.value as AccessCompare })}
-          >
-            {COMPARES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <LabeledSelect label="期間" value={filter.period} options={PERIODS} onChange={(period) => onChange({ period })} />
+        <LabeledSelect label="比べる" value={filter.compare} options={COMPARES} onChange={(compare) => onChange({ compare })} />
       </div>
       {/* いつ取得したか（本物は、いちばん新しく取り込んだ時刻）は「更新」の隣に置く（リアルタイムと同じ） */}
       <RefreshArea syncing={syncing} info={fetched} loading={loading} onReload={onReload} />

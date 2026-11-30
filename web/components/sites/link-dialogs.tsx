@@ -216,7 +216,7 @@ const BING: KeyLink = {
   words: {
     key: "API キー",
     keyName: "キーの名前",
-    keyNamePlaceholder: "名前（例: LogiShift 用）",
+    keyNamePlaceholder: "名前（例: 会社のサイト用）",
     secretPlaceholder: "API キーを貼り付ける",
     addKey: "新しいキーを追加",
     saveKey: "キーを保存",
@@ -238,7 +238,7 @@ const CLOUDFLARE: KeyLink = {
   words: {
     key: "API トークン",
     keyName: "トークンの名前",
-    keyNamePlaceholder: "名前（例: LogiShift の Cloudflare）",
+    keyNamePlaceholder: "名前（例: 会社のサイトの Cloudflare）",
     secretPlaceholder: "API トークンを貼り付ける",
     addKey: "新しいトークンを追加",
     saveKey: "トークンを保存",

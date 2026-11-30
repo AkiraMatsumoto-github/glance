@@ -8,7 +8,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from glance.access.schemas import AccessCompare, AccessPeriod, AccessSpan, Bucket
+from glance.access.schemas import AccessCompare, AccessPeriod, AccessSpan
+from glance.report import Bucket
 from glance.jst import JST
 
 HOUR = timedelta(hours=1)

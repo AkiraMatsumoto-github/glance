@@ -1,0 +1,88 @@
+"""GA4 の画面の API（technical_design.md §6.7）。いまはデモ（/api/demo/ga4…）だけ。
+
+    GET /api/demo/ga4        全サイトの様子（カード・推移・チャネル・割合の帯）
+    GET /api/demo/ga4/rows   ページ・国・イベントの表（kind=landing|page|country|event、site=サイトの番号。省けば全サイト）
+    GET /api/demo/ga4/flows/item   チャネル・参照元/メディアの行を押したときの中身（kind=channel|source_medium、key=名前）
+
+どれも period・compare・start・end（SEO と同じ。glance/periods.py）と、language（言語のフィルター。
+glance/ga4/build.py の language_matches）・exclude_no_landing（ランディングページなしを除く）を受ける。
+デモはログイン不要で、ダミーの数字だけを返す（glance/ga4/demo.py。DB・Google・利用者のデータには触れない）。
+"""
+
+from datetime import date, datetime
+
+from fastapi import APIRouter
+
+from glance.errors import AppError, site_not_found
+from glance.ga4.demo import demo_ga4, demo_ga4_flow, demo_ga4_rows
+from glance.ga4.schemas import FlowItem, FlowKind, Ga4, Ga4Rows, RowKind
+from glance.ids import IdQuery
+from glance.jst import JST
+from glance.periods import CompareName, PeriodError, PeriodName
+from glance.query import ShortText
+from glance.report import Bucket
+
+router = APIRouter(prefix="/api")
+
+FLOW_NOT_FOUND = "この期間に、そのチャネル・参照元/メディアのセッションはありません"
+
+
+def _today() -> date:
+    return datetime.now(JST).date()
+
+
+@router.get("/demo/ga4")
+async def demo_overview(
+    period: PeriodName = "last_28_days",
+    compare: CompareName = "previous_period",
+    start: date | None = None,
+    end: date | None = None,
+    bucket: Bucket = "day",
+    language: ShortText = "japanese",
+    exclude_no_landing: bool = True,
+) -> Ga4:
+    try:
+        return demo_ga4(period, compare, bucket, language, exclude_no_landing, _today(), start, end)
+    except PeriodError as e:
+        raise e.app_error() from e
+
+
+@router.get("/demo/ga4/rows")
+async def demo_rows(
+    kind: RowKind,
+    site: IdQuery = None,
+    period: PeriodName = "last_28_days",
+    compare: CompareName = "previous_period",
+    start: date | None = None,
+    end: date | None = None,
+    language: ShortText = "japanese",
+    exclude_no_landing: bool = True,
+) -> Ga4Rows:
+    try:
+        rows = demo_ga4_rows(kind, site, period, compare, language, exclude_no_landing, _today(), start, end)
+    except PeriodError as e:
+        raise e.app_error() from e
+    if rows is None:
+        raise site_not_found()
+    return rows
+
+
+@router.get("/demo/ga4/flows/item")
+async def demo_flow(
+    kind: FlowKind,
+    key: ShortText,
+    period: PeriodName = "last_28_days",
+    compare: CompareName = "previous_period",
+    start: date | None = None,
+    end: date | None = None,
+    bucket: Bucket = "day",
+    language: ShortText = "japanese",
+    exclude_no_landing: bool = True,
+) -> FlowItem:
+    try:
+        item = demo_ga4_flow(kind, key, period, compare, bucket, language, exclude_no_landing, _today(), start, end)
+    except PeriodError as e:
+        raise e.app_error() from e
+    if item is None:
+        raise AppError(404, "not_found", FLOW_NOT_FOUND)
+    return item

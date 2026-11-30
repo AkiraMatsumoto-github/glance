@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Segmented } from "@/components/segmented";
+import { SiteName } from "@/components/site-name";
 import { SelectPrompt } from "@/components/site-selection";
 import { DateLineChart, type DateRow } from "@/components/date-line-chart";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -20,15 +21,6 @@ const CRAWL_LABELS: Record<CrawlMetric, string> = { indexed: "インデックス
 
 function ratio(indexed: number | null, sitemap: number | null): string {
   return indexed !== null && sitemap ? formatPercent(indexed / sitemap) : "—";
-}
-
-function SiteName({ site, colors }: { site: SeoSite; colors: Map<number, string> }) {
-  return (
-    <span className="flex items-center gap-2">
-      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colors.get(site.site_id) }} />
-      {site.name}
-    </span>
-  );
 }
 
 export function IndexSection({
@@ -93,7 +85,7 @@ export function IndexSection({
                 return (
                   <TableRow key={site.site_id}>
                     <TableCell className="pl-4">
-                      <SiteName site={site} colors={colors} />
+                      <SiteName name={site.name} color={colors.get(site.site_id)} />
                     </TableCell>
                     {index.sitemap_urls === null ? (
                       <TableCell className={`${NUM} text-ink-3`}>サイトマップを読めていません</TableCell>

@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from httpx import AsyncClient
 
-from glance.seo.periods import PeriodError, Range, resolve_compare, resolve_period
+from glance.periods import PeriodError, Range, resolve_compare, resolve_period
 
 UNTIL = date(2026, 11, 23)
 

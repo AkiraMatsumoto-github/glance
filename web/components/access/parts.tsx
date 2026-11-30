@@ -1,31 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
-
+import { OpenButton } from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ACTIONS, verifiedLabel } from "@/lib/access-metrics";
 import { formatNumber } from "@/lib/format";
 import type { StatusCount } from "@/lib/types";
-import { NUM, cn } from "@/lib/utils";
+import { NUM } from "@/lib/utils";
 
 // アクセスの画面の表とダイアログで共通に使う部品（docs/01_design/screen_design.md §9）
-
-// 押すと中身を開く行。行のどこを押しても開く（2026-11-29 利用者の依頼。名前だけのリンクにしない）。
-// キーボードと読み上げのために、名前のセルにはボタンを置く。ボタンを押すと、行の onClick に伝わって開く
-export const OPEN_ROW = "cursor-pointer hover:bg-hover has-[:focus-visible]:bg-hover";
-
-export function OpenButton({ children }: { children: ReactNode }) {
-  return (
-    <button type="button" className="max-w-full truncate text-left font-medium outline-none">
-      {children}
-    </button>
-  );
-}
-
-// 回数のセル。0 は薄くし、数のあるところに目が行くようにする
-export function Count({ value, className }: { value: number; className?: string }) {
-  return <TableCell className={cn(NUM, value === 0 && "text-ink-3", className)}>{formatNumber(value)}</TableCell>;
-}
 
 // UA のセル（短い名前と、その下に UA の全体）。open なら名前を押せる（行を押すと中身を開く表）
 export function AgentCell({ name, userAgent, open = false }: { name: string; userAgent: string; open?: boolean }) {
@@ -64,17 +46,4 @@ export function StatusTable({ statuses }: { statuses: StatusCount[] }) {
       </TableBody>
     </Table>
   );
-}
-
-// ダイアログの中身。取っている間は「取得中…」、失敗したら理由を出す
-export function DialogResult<T>({
-  result,
-  children,
-}: {
-  result: { data?: T; error?: string } | null;
-  children: (data: T) => ReactNode;
-}) {
-  if (result === null) return <p className="py-6 text-center text-ink-3">取得中…</p>;
-  if (result.error) return <p className="py-6 text-ink-2">{result.error}</p>;
-  return result.data === undefined ? null : children(result.data);
 }

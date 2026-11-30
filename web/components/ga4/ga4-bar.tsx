@@ -1,0 +1,63 @@
+"use client";
+
+import { DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
+import { LabeledSelect } from "@/components/page-bar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { languageOptions } from "@/lib/ga4-metrics";
+import type { Ga4, Ga4Language } from "@/lib/types";
+
+// GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。期間・比べる・「更新」は SEO と共通の DatePeriodBar。
+// 言語と「ランディングページなしを除く」は画面全体（カード・推移・チャネル・内訳・表）に効く
+
+export type Ga4Filter = DateFilter & { language: Ga4Language; excludeNoLanding: boolean };
+
+// 言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い。2026-11-30 利用者の決定）
+export const DEFAULT_GA4_FILTER: Ga4Filter = { ...DEFAULT_DATE_FILTER, language: "japanese", excludeNoLanding: true };
+
+// 画面全体の条件の問い合わせ。指定の期間は、始まりと終わりがそろうまで取らない（null）
+export function ga4Params(filter: Ga4Filter): URLSearchParams | null {
+  const params = dateParams(filter);
+  if (params === null) return null;
+  params.set("language", filter.language);
+  params.set("exclude_no_landing", String(filter.excludeNoLanding));
+  return params;
+}
+
+export function Ga4Bar({
+  filter,
+  onChange,
+  data,
+  loading,
+  onReload,
+}: {
+  filter: Ga4Filter;
+  onChange: (next: Partial<Ga4Filter>) => void;
+  data: Ga4 | null;
+  loading: boolean;
+  onReload: () => void;
+}) {
+  // 選んでいる言語が、いまの期間に来た言語に無くても選択肢に残す（数字は 0 になる）
+  const options = languageOptions(data?.languages ?? []);
+  if (!options.some((o) => o.value === filter.language)) options.push({ value: filter.language, label: filter.language });
+  return (
+    <DatePeriodBar
+      filter={filter}
+      onChange={onChange}
+      data={data}
+      loading={loading}
+      onReload={onReload}
+      trailing={
+        <>
+          <LabeledSelect label="言語" value={filter.language} options={options} onChange={(language) => onChange({ language })} />
+          <label
+            className="flex cursor-pointer items-center gap-2 text-ink-2"
+            title="ページを見ていないセッション（ランディングページが (not set)）を数えない"
+          >
+            <Checkbox checked={filter.excludeNoLanding} onCheckedChange={(v) => onChange({ excludeNoLanding: v })} />
+            ランディングページなしを除く
+          </label>
+        </>
+      }
+    />
+  );
+}
