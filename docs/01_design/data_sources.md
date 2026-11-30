@@ -117,8 +117,9 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
 アクセスの画面（[screen_design.md](screen_design.md) §9）の取り元。取り込みは `glance/sync/cloudflare.py`、貯める表は [database_design.md](database_design.md) §10。
 数字は Glance に貯める（IP は取らない。2026-11-29 利用者の決定）。5サイトの Cloudflare は無料プラン（2026-11-29 利用者に確認）。
 
-- **API**: GraphQL Analytics API の `httpRequestsAdaptiveGroups`（アカウント単位の `viewer.accounts(filter: {accountTag})`。ゾーンは `zoneTag` で絞る）。鍵は API トークン（マイプロフィールで作る、利用者のトークン）で、権限は「分析とログ」の「アカウント分析」（Account Analytics。数字とドメインの一覧）と「Radar」（ボットの一覧。下）の読み取りの2つ（作り方は [deploy/vps_setup.md](../../deploy/vps_setup.md) §9.1）。
-  - **ドメインの一覧はゾーンの権限を使わない**（2026-11-29 利用者の決定。新しいトークンの画面で、ゾーンの権限の選び方がわかりにくいため）。`GET /accounts` でアカウントを取り、アカウント単位の `httpRequestsAdaptiveGroups` を直近7日・ゾーン（`zoneTag`）とホスト名（`clientRequestHTTPHost`）ごとに聞く（無料プランでも、ゾーンで絞らずに聞けることを LeadHub で確かめた）。ゾーンの名前は、いちばんリクエストの多いホスト名（`www.` は外す）。取り込みでは、紐づけたドメインがそのゾーンのホスト名のどれかと合えば、そのゾーンとみなす。直近7日にリクエストの無いドメインは出ない。サイトごとに Cloudflare のアカウントが分かれているので、Bing のキーと同じく、トークンを入れてゾーンを選ぶ形にする。
+- **API**: GraphQL Analytics API の `httpRequestsAdaptiveGroups`（アカウント単位の `viewer.accounts(filter: {accountTag})`。ゾーンは `zoneTag` で絞る）。鍵は API トークン（マイプロフィールで作る、利用者のトークン）で、権限は「アカウント分析」（Account Analytics。数字）・「Radar」（ボットの一覧。下）・「レジストラ: ドメイン」（「DNS とゾーン」の中。ドメインの一覧と、アカウントの番号。`GET /zones`）の読み取りの3つ。名前は 2026-11-29 の新しいトークンの画面のもので、この3つで作ったトークンで取り込みまで通った（作り方は [deploy/vps_setup.md](../../deploy/vps_setup.md) §9.1）。
+  - **ゾーンの権限は外せない**（2026-11-30 に確かめた）。一度、ゾーンの権限をやめ、アカウントの一覧（`GET /accounts`）とアカウント単位の GraphQL（直近7日のゾーンとホスト名）からドメインの一覧を作る形にしたが、アカウント分析と Radar の権限だけのトークンでは `GET /accounts` が0件で、GraphQL もアカウントを絞らないと「not authorized」で断られ、アカウントの番号を知る方法が無かった（取り込みが「見られないドメイン」で止まった）。ゾーンの一覧から取る形に戻した。
+  - サイトごとに Cloudflare のアカウントが分かれているので、Bing のキーと同じく、トークンを入れてゾーンを選ぶ形にする。
 - **Free プランで取れる項目**（LeadHub の Cloudflare（無料プラン）で、設定の問い合わせ（`settings` の `availableFields`）と、実際の値で確かめた）
   - IP（`clientIP`）、国（`clientCountryName`）。**Glance では IP は取らない**（下）
   - UA（`userAgent`。`userAgentBrowser`・`userAgentOS` もある）

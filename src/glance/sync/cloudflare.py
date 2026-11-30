@@ -149,8 +149,7 @@ class CloudflareSync:
         assert target
         try:
             token = await self._token(site, connection)
-            # 紐づけたドメインを、ゾーンのホスト名から探す（いちばん多いホスト名が変わっても見つかる）
-            zone = next((z for z in await self._call(self._client.zones, token) if target in z.domains), None)
+            zone = next((z for z in await self._call(self._client.zones, token) if z.name == target), None)
             if zone is None:
                 raise RuntimeError("このトークンで見られないドメインです。サイト設定で Cloudflare を紐づけ直してください")
         except Exception as e:  # noqa: BLE001 ログに残して、ほかのサイトは続ける

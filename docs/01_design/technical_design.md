@@ -272,7 +272,7 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 - `GET /api/cloudflare/tokens`: 顧客のトークンの一覧 `[{"id", "name", "last4"}]`。トークンそのものは返さない。
 - `POST /api/cloudflare/tokens`: `{"name", "secret"}`。保存の前に `GET /user/tokens/verify` で使えるトークンか確かめる（使えなければ 400 `invalid_cloudflare_token`）。同じ名前は 409（`name_taken`）。Fernet で暗号化して入れる。
 - `PUT /api/cloudflare/tokens/{id}`: `{"secret"}`。入れ直し。そのトークンを使う全サイトに効く。
-- `GET /api/cloudflare/tokens/{id}/zones`: そのトークンで見られるドメイン（直近7日にリクエストのあったゾーンの、いちばん多いホスト名。ゾーンの権限は使わず、アカウント分析で聞く。[data_sources.md](data_sources.md) §8）。
+- `GET /api/cloudflare/tokens/{id}/zones`: そのトークンで見られるドメイン（ゾーンの名前。`GET /zones`）。
 - `PUT /api/sites/{id}/cloudflare`: `{"token_id", "zone"}`。トークンを選んでいなければ 400（`key_required`）、トークンで見られるドメインでなければ 400（`unknown_target`）。`zone` が `null` で外す（取り込んだ数字とトークンは残す）。応答は 204。
 - トークンはヘッダー（`Authorization: Bearer`）で送り、URL には出さない。
 

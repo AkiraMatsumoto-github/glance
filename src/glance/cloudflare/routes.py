@@ -1,8 +1,7 @@
 """Cloudflare の API トークンの API（technical_design.md §6.4。アクセスの画面は screen_design.md §9）。
 
 一覧・保存・入れ直し・紐づけ先の一覧は、Bing のキーと共通（glance/keys.py）。ここは Cloudflare に聞く部分だけ。
-保存の前に、使えるトークンか確かめる（GET /user/tokens/verify）。紐づけ先はドメイン（直近7日にリクエストのあったゾーンの、
-いちばん多いホスト名。glance/cloudflare/client.py の zones）。
+保存の前に、使えるトークンか確かめる（GET /user/tokens/verify）。紐づけ先はドメイン（ゾーンの名前）。
 サイトの紐づけ（PUT /api/sites/{id}/cloudflare）は glance/sites/links.py。
 """
 
@@ -27,7 +26,7 @@ def _errors() -> Iterator[None]:
         raise AppError(
             400,
             "invalid_cloudflare_token",
-            "Cloudflare の API トークンが使えません。権限（分析とログの「アカウント分析」「Radar」の読み取り）を確かめて入れ直してください",
+            "Cloudflare の API トークンが使えません。権限（アカウント分析・Radar・レジストラ: ドメインの読み取り）を確かめて入れ直してください",
         ) from e
     except (CloudflareRateLimited, CloudflareUnavailable) as e:
         raise AppError(502, "cloudflare_unavailable", "Cloudflare に接続できませんでした。時間をおいて試してください") from e
@@ -43,7 +42,7 @@ async def _verify(request: Request, token: str) -> None:
 
 
 async def cloudflare_zones(request: Request, token: str) -> list[str]:
-    """このトークンで見られるドメイン（直近7日にリクエストのあったもの）。"""
+    """このトークンで見られるドメイン（ゾーンの名前）。"""
     with _errors():
         return [z.name for z in await _client(request).zones(token)]
 

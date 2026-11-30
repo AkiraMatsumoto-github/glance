@@ -106,7 +106,7 @@ class BingKey(Base):
 class CloudflareToken(Base):
     """Cloudflare の API トークン（アクセスの画面。screen_design.md §9）。顧客ごとに複数持て、サイトごとにどれを使うか選ぶ。
 
-    Cloudflare のアカウントごとに1つ作る（権限は「アカウント分析」「Radar」の読み取り。deploy/vps_setup.md §9.1）。
+    Cloudflare のアカウントごとに1つ作る（権限は アカウント分析・Radar・レジストラ: ドメインの読み取り。deploy/vps_setup.md §9.1）。
     トークンそのものは画面に出さず、名前と末尾4文字だけを出す。
     """
 

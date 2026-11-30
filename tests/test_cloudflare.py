@@ -520,21 +520,11 @@ async def test_real_cloudflare_client() -> None:
         if request.url.path.endswith("/user/tokens/verify"):
             return httpx.Response(200, json={"result": {"status": "active"}})
         if request.url.path.endswith("/zones"):
-            raise AssertionError("ゾーンの権限（GET /zones）は使わない")
-        if request.url.path.endswith("/accounts"):
             page = int(request.url.params["page"])
-            return httpx.Response(200, json={"result": [{"id": f"acc{page}"}], "result_info": {"total_pages": 2}})
+            zone = {"id": f"z{page}", "name": f"site{page}.example", "account": {"id": "acc"}}
+            return httpx.Response(200, json={"result": [zone], "result_info": {"total_pages": 2}})
         if request.url.path.endswith("/graphql"):
             body = json.loads(request.content)
-            if "hosts:" in body["query"]:
-                # ドメインの一覧: アカウントごとに、直近7日のゾーンとホスト名（多い順）
-                n = body["variables"]["a"][-1]
-                hosts = [
-                    {"count": 90, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"www.site{n}.example"}},
-                    {"count": 40, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"site{n}.example"}},
-                    {"count": 5, "dimensions": {"zoneTag": f"z{n}", "clientRequestHTTPHost": f"api.site{n}.example"}},
-                ]
-                return httpx.Response(200, json={"data": {"viewer": {"accounts": [{"hosts": hosts}]}}})
             assert body["variables"]["n"] == 10 and "datetimeHour" in body["query"]
             group = {"count": 5, "dimensions": {"datetimeHour": "2026-11-20T06:00:00Z", "userAgent": "curl/8", "verifiedBotCategory": "",
                                                  "edgeResponseStatus": 404, "securityAction": "unknown"}}
@@ -544,9 +534,7 @@ async def test_real_cloudflare_client() -> None:
     client = RealCloudflareClient(transport=httpx.MockTransport(handler))
     await client.verify("good")
     zones = await client.zones("good")
-    # 名前はいちばん多いホスト名（www. を外す）。紐づけたドメインは、ゾーンのホスト名のどれかで探す
-    assert [(z.id, z.name, z.account_id) for z in zones] == [("z1", "site1.example", "acc1"), ("z2", "site2.example", "acc2")]
-    assert zones[0].domains == ("site1.example", "api.site1.example")
+    assert [(z.id, z.name, z.account_id) for z in zones] == [("z1", "site1.example", "acc"), ("z2", "site2.example", "acc")]
     traffic = await client.traffic("good", zones[0], NOW, NOW + timedelta(hours=24), hourly=True, top=10)
     [row] = traffic.agents
     assert (row.count, row.at, row.user_agent, row.status) == (5, datetime(2026, 11, 20, 15, tzinfo=JST), "curl/8", 404)
