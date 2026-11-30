@@ -55,7 +55,7 @@ export function formatMetricAxis(value: number, metric: SeoMetric): string {
 }
 
 // 比べる期間との差。クリック・表示回数は増減率、CTR は pt。
-// 掲載順位は数字が小さいほど上なので「◯ 上がった／下がった」と書く（+／- は使わない）
+// 掲載順位は数字が小さいほど上なので、上がったら「+0.8位」、下がったら「-0.1位」と書く（2026-11-30 利用者の決定。初めは「0.8 上がった」）
 export function formatChange(current: SeoTotals, previous: SeoTotals | null, metric: SeoMetric): string | null {
   if (previous === null) return null;
   if (metric === "clicks" || metric === "impressions") {
@@ -66,7 +66,6 @@ export function formatChange(current: SeoTotals, previous: SeoTotals | null, met
   const before = metricValue(previous, metric);
   if (now === null || before === null) return "—";
   if (metric === "ctr") return formatSigned((now - before) * 100, 1, "pt");
-  const moved = Math.abs(before - now).toFixed(1);
-  if (Number(moved) === 0) return "変わらない";
-  return `${moved} ${before > now ? "上がった" : "下がった"}`;
+  // 順位が上がる（数字が小さくなる）と +、下がると -
+  return formatSigned(before - now, 1, "位");
 }

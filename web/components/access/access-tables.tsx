@@ -141,7 +141,7 @@ export function AgentTable({
 type PageOrder = "errors" | "count";
 
 export function PageTable({ rows, onOpen }: { rows: AccessPageRow[]; onOpen: (kind: AccessItemKind, value: string) => void }) {
-  const [order, setOrder] = useState<PageOrder>("errors");
+  const [order, setOrder] = useState<PageOrder>("count");
   const errors = (r: AccessPageRow) => r.status_403 + r.status_404;
   const sorted =
     order === "count"
