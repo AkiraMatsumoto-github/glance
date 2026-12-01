@@ -6,8 +6,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api } from "@/lib/api";
 import type { SyncSource, SyncStatus } from "@/lib/types";
 
-// 取り込み中のあいだ、様子を聞く間隔
-const POLL_MS = 10_000;
+// 取り込み中のあいだ、様子を聞く間隔（終わってから数字を読み直すまでの遅れ。2026-12-01 利用者の決定で、10秒から縮めた。
+// 聞くのは取り込み中だけで、応答は動いているソースの一覧だけなので軽い）
+const POLL_MS = 3_000;
 
 type SyncState = {
   running: SyncSource[]; // 取り込みが動いているソース

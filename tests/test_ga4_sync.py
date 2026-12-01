@@ -1,6 +1,7 @@
 """GA4 の取り込み（glance/sync/ga4.py。data_sources.md §1・§2、database_design.md §3）。"""
 
 import asyncio
+from collections import defaultdict
 from datetime import date
 
 import pytest
@@ -114,6 +115,56 @@ async def test_sync_refetches_last_days(app: FastAPI, logged_in: AsyncClient, da
     assert (hourly.start, hourly.end) == (date(2026, 11, 17), later)
     [(per_day,)] = db_query(database_url, "SELECT count(*) FROM ga4_totals WHERE date = %s", (TODAY,))
     assert db_query(database_url, "SELECT count(*) FROM ga4_totals") == [(before[0][0] + per_day,)]
+
+
+async def test_second_run_of_the_day_fetches_only_today(app: FastAPI, logged_in: AsyncClient) -> None:
+    # 過去の日（確定していない3日）は1日1回取り直せば十分。同じ日の2回目（「更新」など）は、今日の分だけを取る
+    # （毎回3日前から取ると、本番で50秒ほどかかった。2026-12-01 利用者の決定）
+    await add_site(logged_in, "900000001")
+    await make_syncer(app, at_noon(TODAY)).run({"ga4"})
+    outcomes = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
+    assert {(o.start, o.end, o.error) for o in outcomes} == {(TODAY, TODAY, None)}
+    # 次の日の初めの回は、また3日前から取り直す
+    later = date(2026, 11, 21)
+    outcomes = await make_syncer(app, at_noon(later)).run({"ga4"})
+    assert {o.start for o in outcomes} == {date(2026, 11, 17)}
+
+
+class InFlight(FakeGoogleClient):
+    """GA4 を同時に呼んでいる数を、プロパティごとと全体で数える。"""
+
+    def __init__(self) -> None:
+        super().__init__(latency=(0, 0))
+        self.running: defaultdict[str, int] = defaultdict(int)
+        self.most: defaultdict[str, int] = defaultdict(int)
+        self.total = 0
+        self.most_total = 0
+
+    async def ga4_report(
+        self, property_id: str, day: date, dimensions: list[str], metrics: list[str], match: Ga4Match | None, offset: int, limit: int
+    ) -> Ga4Report:
+        self.running[property_id] += 1
+        self.total += 1
+        self.most[property_id] = max(self.most[property_id], self.running[property_id])
+        self.most_total = max(self.most_total, self.total)
+        try:
+            await asyncio.sleep(0.01)
+            return await super().ga4_report(property_id, day, dimensions, metrics, match, offset, limit)
+        finally:
+            self.running[property_id] -= 1
+            self.total -= 1
+
+
+@pytest.mark.parametrize("google", [InFlight()])
+async def test_calls_in_parallel_per_property(app: FastAPI, logged_in: AsyncClient, google: InFlight) -> None:
+    # 1日分の表は並べて取り、同時に呼ぶ数はプロパティごとに GA4_CONCURRENCY まで（GA4 の上限はプロパティごと。
+    # 2026-12-01 に、全サイト合わせて5から変えた）
+    await add_site(logged_in, "900000001")
+    await add_site(logged_in, "900000002")
+    outcomes = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
+    assert all(o.error is None for o in outcomes)
+    assert set(google.most.values()) == {ga4.GA4_CONCURRENCY}
+    assert google.most_total > ga4.GA4_CONCURRENCY
 
 
 class OtherRow(FakeGoogleClient):

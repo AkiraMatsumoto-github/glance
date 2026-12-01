@@ -1,8 +1,10 @@
 """GA4 の取り込み（data_sources.md §1・§2・§2.1・§6、database_design.md §3）。
 
 - 日ごとの表は、「取得済みの最終日の3日前」から今日までを、1日ずつ取り直して上書きする（Search Console と同じ。初めては
-  3ヶ月前の月初から）。1日分は、全部の表を GA4 から取ってから、表ごとに消して入れ直す（表の間で同じ日がそろうように）。
+  3ヶ月前の月初から）。1日分は、全部の表を GA4 から（並べて）取ってから、表ごとに消して入れ直す（表の間で同じ日がそろうように）。
   途中で失敗したら、そこで止める（次回は、取得済みの最終日から続ける）。
+- 過去の日（確定していない3日）は、1日1回取り直せば十分とする。今日（日本時間）の取り込みですでに取り直していれば、今日の分だけを
+  取る（「更新」は押すたびに取り込むので、毎回3日前から取ると50秒ほどかかった。2026-12-01 利用者の決定）。1時間ごとの表も同じ。
 - ランディングページは、日ごとに、全体の表のセッションの多い順に上位300と、残りを足した「(その他)」にまとめる。上位300は
   全体の表で決め、ランディングページを持つどの表も同じページを残す（(not set) はいつも残す。2026-11-30 利用者の決定）。
   閲覧ページは、PV の多い順に上位300と「(その他)」（タイトルは空）。
@@ -17,7 +19,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -35,6 +37,7 @@ from glance.db.models import (
     Ga4Hourly,
     Ga4Users,
     Site,
+    SyncRun,
 )
 from glance.ga4_data import (
     HOUR_FORMAT,
@@ -66,7 +69,8 @@ from glance.sync.values import LONG_TEXT_BYTES, SHORT_TEXT_BYTES, clip, page_pat
 
 LANDING_TOP = 300  # ランディングページ・閲覧ページは、日ごとに上位300まで（database_design.md §3）
 ROW_LIMIT = 100_000  # 1回の取得の行数（GA4 の上限は25万）。超える日は offset で続きを取る
-GA4_CONCURRENCY = 5  # サイトをまたいで、同時に呼ぶ数（GA4 の上限は、プロパティごとに同時に10）
+# プロパティごとに、同時に呼ぶ数（GA4 の上限は、プロパティごとに同時に10。2026-12-01 に、全サイト合わせて5から変えた）
+GA4_CONCURRENCY = 5
 RELINK = "GA4 のプロパティを見られる利用者で、サイトを追加し直してください"
 OTHER_ROW_NOTE = "GA4 が一部の行を (other) にまとめた日があります"
 LANDING_PAGE = "landingPage"
@@ -197,6 +201,16 @@ def fold_pages(merged: dict[Key, list[int]], page_at: int, keep: set[str], blank
     return folded
 
 
+async def all_of[T](calls: list[Coroutine[Any, Any, T]]) -> list[T]:
+    """並べて呼び、全部の結果を順に返す。どれかが失敗したら残りを止め、その失敗をそのまま上げる（取得ログに理由の文を残すため）。"""
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(call) for call in calls]
+    except ExceptionGroup as e:
+        raise e.exceptions[0] from None
+    return [task.result() for task in tasks]
+
+
 def table_values(table: Ga4Table, site_id: int, day: date, rows: dict[Key, list[int]]) -> list[dict[str, Any]]:
     return [
         {
@@ -238,7 +252,7 @@ class Ga4Sync:
         self._today = today
         self._google_factory = google_factory
         self._allowed_emails = allowed_emails
-        self._slots = asyncio.Semaphore(GA4_CONCURRENCY)
+        self._slots: defaultdict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(GA4_CONCURRENCY))
 
     async def run(self, site: Site, connection: Connection) -> list[Outcome]:
         started_at = datetime.now(UTC)
@@ -283,9 +297,10 @@ class Ga4Sync:
             for t in DAILY_TABLES:
                 stored = await db.scalar(select(func.max(t.model.date)).where(t.model.site_id == site_id, *t.scope))
                 latest.append(await last_fetched(db, site_id, t.name, stored))
-        known = [d for d in latest if d is not None]
-        oldest = min(known) if len(known) == len(latest) else None
-        return span_days(resume_from(months_ago(self._today, FIRST_MONTHS), oldest), self._today)
+            known = [d for d in latest if d is not None]
+            oldest = min(known) if len(known) == len(latest) else None
+            start = resume_from(months_ago(self._today, FIRST_MONTHS), oldest)
+            return span_days(await self._skip_refetched(db, site_id, [t.name for t in DAILY_TABLES], start), self._today)
 
     async def _hourly_days(self, site_id: int) -> list[date]:
         """1時間ごとの表で取る日（古い順）。1時間ごとの表の取得済みの最終日の3日前から今日まで。昨日までの HOURLY_DAYS 日より前は
@@ -293,11 +308,26 @@ class Ga4Sync:
         async with self._sessions() as db:
             last = await db.scalar(select(func.max(Ga4Hourly.hour)).where(Ga4Hourly.site_id == site_id))
             latest = await last_fetched(db, site_id, HOURLY_TABLE, last.astimezone(JST).date() if last else None)
-        return span_days(resume_from(hourly_first_day(self._today), latest), self._today)
+            start = resume_from(hourly_first_day(self._today), latest)
+            return span_days(await self._skip_refetched(db, site_id, [HOURLY_TABLE], start), self._today)
+
+    async def _skip_refetched(self, db: AsyncSession, site_id: int, tables: list[str], start: date) -> date:
+        """取る範囲の始まり。どの表も、start から今日までを取り終えた回があれば（今日の取り込みで、過去の日をもう取り直して
+        いる）、今日だけにする（過去の日は、1日1回取り直せば十分）。そうでなければ start のまま。"""
+        done = await db.scalar(
+            select(func.count(func.distinct(SyncRun.table_name))).where(
+                SyncRun.site_id == site_id,
+                SyncRun.table_name.in_(tables),
+                SyncRun.start_date <= start,
+                SyncRun.end_date >= self._today,
+            )
+        )
+        return self._today if done == len(tables) else start
 
     async def _day(self, site_id: int, property_id: str, client: GoogleClient, day: date) -> tuple[dict[str, int], bool]:
-        """1日分の日ごとの表を全部取って入れ直す。表ごとの行数と、(other) にまとめられたかを返す。"""
-        fetched = {t.name: await self._fetch(client, property_id, t.dims, t.metrics, None, day) for t in DAILY_TABLES}
+        """1日分の日ごとの表を全部（並べて）取って入れ直す。表ごとの行数と、(other) にまとめられたかを返す。"""
+        reports = await all_of([self._fetch(client, property_id, t.dims, t.metrics, None, day) for t in DAILY_TABLES])
+        fetched = {t.name: report for t, report in zip(DAILY_TABLES, reports, strict=True)}
         other = any(o for _rows, o in fetched.values())
         merged = {t.name: merge_rows(t.dims, fetched[t.name][0]) for t in DAILY_TABLES}
         landing_keep = top_pages(merged[TOTALS.name], TOTALS.dims.index(LANDING_PAGE))
@@ -319,12 +349,15 @@ class Ga4Sync:
         return {name: len(rows) for name, rows in values.items()}, other
 
     async def _hourly_day(self, site_id: int, property_id: str, client: GoogleClient, day: date) -> int:
-        """1日分の1時間ごとの表。ランディングページなしのセッションと、それ以外を分けて取る。"""
-        values: list[dict[str, Any]] = []
-        for no_landing in (True, False):
-            match = Ga4Match(LANDING_PAGE, NOT_SET, negate=not no_landing)
-            rows, _other = await self._fetch(client, property_id, HOURLY_DIMS, COMMON_METRICS, match, day)
-            values += hourly_values(site_id, no_landing, rows)
+        """1日分の1時間ごとの表。ランディングページなしのセッションと、それ以外を分けて（並べて）取る。"""
+        kinds = (True, False)  # ランディングページなしか
+        reports = await all_of(
+            [
+                self._fetch(client, property_id, HOURLY_DIMS, COMMON_METRICS, Ga4Match(LANDING_PAGE, NOT_SET, negate=not no_landing), day)
+                for no_landing in kinds
+            ]
+        )
+        values = [v for no_landing, (rows, _other) in zip(kinds, reports, strict=True) for v in hourly_values(site_id, no_landing, rows)]
         async with self._sessions() as db:
             await wait_turn(db, HOURLY_TABLE, site_id, day)
             await db.execute(delete(Ga4Hourly).where(Ga4Hourly.site_id == site_id, *hours_between(day, day)))
@@ -347,7 +380,7 @@ class Ga4Sync:
         while True:
             offset = len(rows)
             report = await with_quota_retries(
-                self._slots, lambda: client.ga4_report(property_id, day, dims, metrics, match, offset, ROW_LIMIT)
+                self._slots[property_id], lambda: client.ga4_report(property_id, day, dims, metrics, match, offset, ROW_LIMIT)
             )
             rows.extend(report.rows)
             other = other or report.other_row
