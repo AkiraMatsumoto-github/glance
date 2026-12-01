@@ -18,6 +18,12 @@ import { useSync } from "@/lib/sync";
 import type { Bucket, Ga4, Ga4Rows } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
+// 推移の区切りの初め。今日・過去7日は1時間ごと、ほかは日ごと（2026-12-01 利用者の決定）。前年と比べるときは、比べる期間の
+// 1時間ごとの数字が無い（1時間ごとの表は昨日までの14日と今日だけ）ので日ごと
+function defaultBucket(filter: Ga4Filter): Bucket {
+  return (filter.period === "today" || filter.period === "last_7_days") && filter.compare !== "previous_year" ? "hour" : "day";
+}
+
 // 最後に取った結果（URL ごと）。ほかの画面から戻ったときや条件を変えたときに、取り終えるまでの間これを出す
 const lastResults = new Map<string, Ga4>();
 const lastRows = new Map<string, Ga4Rows>();
@@ -28,7 +34,7 @@ const lastRows = new Map<string, Ga4Rows>();
 // 取り込みも頼む。本物（/api/ga4）とデモ（/api/demo/ga4）で共通にし、取り元だけを変える（デモでは取り込まない）
 export function Ga4View({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<Ga4Filter>(DEFAULT_GA4_FILTER);
-  const [bucket, setBucket] = useState<Bucket>("day");
+  const [bucket, setBucket] = useState<Bucket>(defaultBucket(DEFAULT_GA4_FILTER));
   // GA4 の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["ga4"]);
   const refresh = sync.refresh;
@@ -48,11 +54,16 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
       <PageBar>
         <Ga4Bar
           filter={filter}
-          onChange={(next) => setFilter((prev) => ({ ...prev, ...next }))}
+          onChange={(next) => {
+            const changed = { ...filter, ...next };
+            setFilter(changed);
+            // 期間・比べるを変えたら、推移の区切りをその初めに戻す（区切りを選び直したあとも、期間を変えれば戻る）
+            if (next.period !== undefined || next.compare !== undefined) setBucket(defaultBucket(changed));
+          }}
           data={data}
           loading={loading}
           syncing={sync.running}
-          // 貯めた数を読み直し、取り終えていない GA4 の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
+          // 貯めた数を読み直し、GA4 の取り込みも頼む（GA4 は押したら毎回取り直す）
           onReload={sync.reload}
         />
       </PageBar>

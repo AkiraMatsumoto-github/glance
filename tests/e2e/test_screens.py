@@ -90,7 +90,7 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     # チャネル・参照元/メディアの行を押すと、サイトごとの推移と、そこから入ったランディングページが出る
     channels.get_by_role("row").filter(has_text="Organic Search").get_by_role("cell").nth(3).click()
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_role("heading", name="サイトごとの推移（1日ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_role("heading", name="サイトごとの推移（1時間ごと）")).to_be_visible(timeout=20_000)
     expect(dialog.get_by_role("columnheader", name="ページ（タイトル / パス）")).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
@@ -98,25 +98,28 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("参照元/メディア", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    # 1時間ごとは、比べる期間も昨日までの14日と今日に入るときだけ（過去28日は押せない。過去7日（既定）を前の期間と
-    # 比べるときは押せる）
-    hourly = page.get_by_role("button", name="1時間ごと")
+    # 推移は、今日・過去7日（既定）なら1時間ごとで始まる（2026-12-01 利用者の決定）。1時間ごとは、比べる期間も昨日までの
+    # 14日と今日に入るときだけ（過去28日は押せない）。期間を変えると、区切りはその期間の初めに戻る
+    hourly = page.get_by_role("button", name="1時間ごと", exact=True)
+    daily = page.get_by_role("button", name="日ごと", exact=True)
     period = page.get_by_label("期間", exact=True)
     expect(period).to_have_value("last_7_days")
+    expect(hourly).to_have_attribute("aria-pressed", "true")
+    daily.click()
+    _idle(page)
+    expect(daily).to_have_attribute("aria-pressed", "true")
     period.select_option("last_28_days")
     _idle(page)
+    expect(daily).to_have_attribute("aria-pressed", "true")
     expect(hourly).to_be_disabled()
-    period.select_option("last_7_days")
-    _idle(page)
-    hourly.click()
-    _idle(page)
-    expect(hourly).to_have_attribute("aria-pressed", "true")
-    # 今日（途中）は、取り込んだ時刻を出す（2026-12-01 利用者の決定）
+    # 今日（途中）は1時間ごとで始まり、取り込んだ時刻を出す
     period.select_option("today")
     _idle(page)
+    expect(hourly).to_have_attribute("aria-pressed", "true")
     expect(page.get_by_text("に取り込んだデータ").first).to_be_visible()
     period.select_option("last_7_days")
     _idle(page)
+    expect(hourly).to_have_attribute("aria-pressed", "true")
     # 表は、全サイト（サイトの列あり）から1つのサイトに絞れる。国は日本語の名前で出す
     others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))
     expect(others.get_by_role("columnheader", name="サイト")).to_be_visible()
