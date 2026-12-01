@@ -1,22 +1,18 @@
 "use client";
 
-import { LogOut } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 
-import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
-import type { Me } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// ログイン後の画面のメニュー。デモは同じ並びで、道の頭に /demo を付ける（DEMO_NAV）
+// ログイン後の画面のメニュー。デモは同じ並びで、道の頭に /demo を付ける（DEMO_NAV）。
+// 設定は、横幅を取らないよう「サイト設定」を「設定」にした（2026-12-01 利用者の決定）
 export const NAV = [
   { href: "/", label: "リアルタイム" },
   { href: "/ga4", label: "GA4" },
   { href: "/seo", label: "SEO" },
   { href: "/access", label: "アクセス" },
-  { href: "/settings/sites", label: "サイト設定" },
+  { href: "/settings/sites", label: "設定" },
 ];
 export const DEMO_NAV = NAV.map((item) => ({ ...item, href: item.href === "/" ? "/demo" : `/demo${item.href}` }));
 
@@ -42,35 +38,17 @@ export function HeaderNav({ items }: { items: { href: string; label: string }[] 
   );
 }
 
+// ヘッダーは「Glance」とメニューだけ。ログイン中のアカウントと「ログアウト」は、設定の画面に置く（2026-12-01 利用者の決定）
 export function AppHeader() {
-  const router = useRouter();
-  const [me, setMe] = useState<Me | null>(null);
-
-  useEffect(() => {
-    api<Me>("/api/me").then(setMe, () => undefined);
-  }, []);
-
-  async function logout() {
-    await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-    router.replace("/login");
-  }
-
   return (
     // スクロールしても上に固定する。ダイアログ（z-50）より下、本文より上
     <header className="sticky top-0 z-40 border-b bg-surface">
-      {/* スマホでは横幅が足りないので、間を詰め、「Glance」の字を出さず、「ログアウト」は印だけにする（デモのヘッダーと同じ） */}
+      {/* スマホでは横幅が足りないので、間を詰め、「Glance」の字を出さない（デモのヘッダーと同じ） */}
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-6 sm:px-6">
         <Link href="/" className="text-lg font-semibold tracking-tight max-sm:hidden">
           Glance
         </Link>
         <HeaderNav items={NAV} />
-        <div className="ml-auto flex items-center gap-3 text-sm">
-          {me && <span className="hidden text-ink-3 sm:inline">{me.email}</span>}
-          <Button variant="ghost" size="sm" onClick={logout} aria-label="ログアウト" title="ログアウト">
-            <LogOut className="sm:hidden" aria-hidden />
-            <span className="max-sm:hidden">ログアウト</span>
-          </Button>
-        </div>
       </div>
     </header>
   );

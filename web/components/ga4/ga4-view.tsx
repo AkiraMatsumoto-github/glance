@@ -79,7 +79,7 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
         {data && (
           <ImportNotices
             source="GA4"
-            empty="サイトがありません。サイト設定で GA4 のプロパティを追加してください。"
+            empty="サイトがありません。設定で GA4 のプロパティを追加してください。"
             hasSites={data.sites.length > 0}
             imported={data.data_until !== null}
             running={sync.running}

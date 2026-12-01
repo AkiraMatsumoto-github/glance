@@ -51,13 +51,13 @@ export function SelectPrompt() {
   return <p className="px-4 py-10 text-center text-ink-3">サイトを選んでください。</p>;
 }
 
-// 出すサイトがないとき。サイト設定へ案内する
+// 出すサイトがないとき。設定の画面へ案内する
 export function EmptySites({ children }: { children: ReactNode }) {
   return (
     <div className="rounded-xl border bg-surface px-6 py-10 text-center">
       <p>{children}</p>
       <Link href="/settings/sites" className="mt-3 inline-block font-medium underline underline-offset-4">
-        サイト設定へ
+        設定へ
       </Link>
     </div>
   );

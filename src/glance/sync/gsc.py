@@ -38,7 +38,7 @@ MAX_MONTHS = 16  # GSC は16ヶ月前まで（data_sources.md §6）
 ROW_LIMIT = 25_000  # 1回の取得の上限。これを超える日は startRow で続きを取る
 # GSC の上限は、利用者ごとに1分1,200回。同時に呼ぶのは3つまでにし、上限に当たったら待ってやり直す（glance/sync/google.py）
 GSC_CONCURRENCY = 3
-RELINK = "サイト設定で Search Console を紐づけ直してください"
+RELINK = "設定で Search Console を紐づけ直してください"
 SMALL_QUERY_IMPRESSIONS = 10  # 月の表示回数がこれ未満のクエリを整理する（data_sources.md §3）
 
 GscModel = type[GscSite] | type[GscPage] | type[GscQueryPage]

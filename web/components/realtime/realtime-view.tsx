@@ -56,7 +56,7 @@ export function RealtimeView({ endpoint }: { endpoint: string }) {
         {loading && <LoadingIndicator />}
 
         {data !== null && data.sites.length === 0 && (
-          <EmptySites>サイト設定から GA4 のプロパティを追加してください。</EmptySites>
+          <EmptySites>設定から GA4 のプロパティを追加してください。</EmptySites>
         )}
 
         {data !== null && data.sites.length > 0 && (

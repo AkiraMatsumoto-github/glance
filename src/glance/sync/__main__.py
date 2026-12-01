@@ -69,7 +69,7 @@ async def main(argv: list[str]) -> int:
     finally:
         await engine.dispose()
     if not outcomes:
-        print("取り込むサイトがありません。サイト設定でサイトを追加し、Search Console・Bing・Cloudflare を紐づけてください。")
+        print("取り込むサイトがありません。設定でサイトを追加し、Search Console・Bing・Cloudflare を紐づけてください。")
     return 1 if any(o.error for o in outcomes) else 0
 
 

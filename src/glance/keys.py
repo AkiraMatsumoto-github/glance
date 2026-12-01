@@ -91,7 +91,7 @@ def site_secret(cipher: TokenCipher | None, source_label: str, key: SavedKeyRow 
     if cipher is None:
         raise RuntimeError("暗号化の鍵（GLANCE_TOKEN_KEY）が設定されていません")
     if key is None:
-        raise RuntimeError(f"{source_label}がありません。サイト設定で紐づけ直してください")
+        raise RuntimeError(f"{source_label}がありません。設定で紐づけ直してください")
     if key.tenant_id != site.tenant_id:  # API は必ず同じ顧客のものを書くが、念のため
         raise RuntimeError(f"紐づけた{source_label}が、このサイトの顧客のものではありません")
     return cipher.decrypt(key.secret_encrypted)

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
+import { LogoutButton, SignedInAs } from "@/components/sites/account";
 import { AddSiteDialog } from "@/components/sites/add-site-dialog";
 import { DeleteSiteDialog } from "@/components/sites/delete-site-dialog";
 import { BingDialog, CloudflareDialog, GscDialog } from "@/components/sites/link-dialogs";
@@ -15,8 +16,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, errorMessage } from "@/lib/api";
 import type { Site } from "@/lib/types";
 
-// サイト設定の中身（docs/01_design/screen_design.md §4・§6）。
-// 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない。
+// 設定の画面の中身（docs/01_design/screen_design.md §4・§6）。サイトの一覧と、ログイン中のアカウント（固定バー）・
+// 「ログアウト」（表の下の右端）。
+// 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない（ログアウトも無い）。
 // GA4・Search Console・Bing・Cloudflare は、見やすさのため列を分ける
 export function SitesView({ demo = false }: { demo?: boolean }) {
   const base = demo ? "/api/demo" : "/api";
@@ -58,17 +60,18 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
 
   return (
     <>
-      {/* 「サイトを追加」は固定バーに置き、スクロールしても常に出す（screen_design.md §1・§4） */}
+      {/* 「サイトを追加」とログイン中のアカウントは固定バーに置き、スクロールしても常に出す（screen_design.md §1・§4） */}
       <PageBar>
-        <div className="flex items-center">
-          <Button className="ml-auto" onClick={() => setAdding(true)}>
+        <div className="flex items-center gap-3">
+          {!demo && <SignedInAs />}
+          <Button className="ml-auto shrink-0" onClick={() => setAdding(true)}>
             サイトを追加
           </Button>
         </div>
       </PageBar>
       <PageBody>
         {/* 題は、ヘッダーのメニューでどの画面かわかるので画面には出さず、読み上げ用だけにする */}
-        <h1 className="sr-only">サイト設定</h1>
+        <h1 className="sr-only">設定</h1>
 
         {error && <Notice>{error}</Notice>}
 
@@ -148,6 +151,12 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
             </Table>
           )}
         </div>
+
+        {!demo && (
+          <div className="flex justify-end">
+            <LogoutButton />
+          </div>
+        )}
 
         <AddSiteDialog
           propertiesUrl={`${base}/ga4/properties`}

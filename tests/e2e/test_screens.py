@@ -128,9 +128,10 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(others.get_by_role("columnheader", name="サイト")).to_have_count(0)
     expect(others.get_by_role("cell", name="日本", exact=True)).to_be_visible()
 
-    # サイト設定は見るだけ
-    page.get_by_role("navigation").get_by_role("link", name="サイト設定").click()
+    # 設定は見るだけ（デモにはログアウトも無い）
+    page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("button", name="ログアウト")).to_have_count(0)
     assert page.get_by_role("button", name="削除").first.is_disabled()
     # Cloudflare の列: トークンと、そのトークンで見られるドメインが出る。保存はできない
     row = page.get_by_role("row").filter(has=page.get_by_label("デモサイト Aの名前"))
@@ -154,11 +155,14 @@ def test_policy_pages(page: Page, base_url: str) -> None:
 
 
 def _login_and_add_site(page: Page, base_url: str) -> Locator:
-    """ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）。サイト設定の、そのサイトの行を返す。"""
+    """ログイン（フェイク）→ サイトを追加（同じドメインの Search Console も一緒に）。設定の画面の、そのサイトの行を返す。"""
     page.goto(f"{base_url}/login")
     page.get_by_text("Google でログイン").click()
     page.wait_for_url(f"{base_url}/")
-    page.get_by_role("navigation").get_by_role("link", name="サイト設定").click()
+    # ログアウトはヘッダーに無く、設定の画面にある（2026-12-01 利用者の決定）
+    expect(page.get_by_role("banner").get_by_role("button", name="ログアウト")).to_have_count(0)
+    page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
+    expect(page.get_by_text("でログイン中")).to_be_visible(timeout=20_000)
     page.get_by_role("button", name="サイトを追加").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("LogiShift", exact=True)).to_be_visible(timeout=20_000)
@@ -221,3 +225,10 @@ def test_link_cloudflare_and_access(page: Page, base_url: str) -> None:
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_role("heading", name="サイトごとの推移（1時間ごと）")).to_be_visible(timeout=20_000)
     expect(dialog.get_by_role("cell", name="Googlebot/2.1").first).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+    # 設定の画面の「ログアウト」で、ログイン画面に戻る
+    page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
+    page.get_by_role("button", name="ログアウト").click()
+    page.wait_for_url(f"{base_url}/login")

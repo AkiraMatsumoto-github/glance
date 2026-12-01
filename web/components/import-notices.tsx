@@ -12,7 +12,7 @@ export function ImportNotices({
   schedule,
 }: {
   source: string; // 取り込み元の名前（Search Console・Cloudflare・GA4 など）
-  empty: string; // サイトが無いときの案内（サイト設定へのリンクを添える）
+  empty: string; // サイトが無いときの案内（設定の画面へのリンクを添える）
   hasSites: boolean;
   imported: boolean; // 取り込んだ数字があるか
   running: boolean; // 取り込み中か

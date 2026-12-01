@@ -59,7 +59,7 @@ export function SeoView({ endpoint }: { endpoint: string }) {
         {data && (
           <ImportNotices
             source={ENGINE_LABELS[data.engine]}
-            empty={`${ENGINE_LABELS[data.engine]} と連携しているサイトがありません。サイト設定で連携してください。`}
+            empty={`${ENGINE_LABELS[data.engine]} と連携しているサイトがありません。設定で連携してください。`}
             hasSites={data.sites.length > 0}
             imported={data.data_until !== null}
             running={sync.running}

@@ -12,7 +12,7 @@ GA4・Search Console・Bing・Cloudflare のデータを取り込み、管理コ
 - GA4（`/ga4`）: GA4 から取り込んだ数字（PV・セッション・UU・滞在時間の推移、チャネル・参照元/メディア、デバイス・新規/リピーター、
   ページ・国・イベント）。取り込みは、ログイン中に画面を開いたときに API が裏で行う（サイトごとに1日1回。新しいサイトは3ヶ月前の
   月初から。1時間ごとの数字は昨日までの14日と今日だけ。今日の分は途中の数で、「更新」を押すと取り直す。[technical_design.md](docs/01_design/technical_design.md) §6.7、[screen_design.md](docs/01_design/screen_design.md) §10）
-- サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing・Cloudflare の連携
+- 設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing・Cloudflare の連携。ログイン中のアカウントとログアウトもここ
 - デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
 - アクセス（`/access`）: Cloudflare から取り込んだリクエストの数字（クローラー・UA・ページ・ブロック・チャレンジ。IP は取らない）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）。
   取り込みは、ログイン中に画面を開いたとき、前に取ってから10分たっていれば行う（1日ごとはずっと貯め、1時間ごとは直近48時間だけ。[data_sources.md](docs/01_design/data_sources.md) §8）
@@ -53,8 +53,8 @@ Google・Bing を使わずに、ダミーの数字で動かすこともできる
    cd web && npm install && npm run dev
    ```
 
-4. http://localhost:3100 を開き、「Google でログイン」→「サイト設定」で GA4 のプロパティを追加 →「リアルタイム」。
-5. Search Console・Bing の数字を見るときは、「サイト設定」で連携する（GA4 は、プロパティを追加したサイトの分を取り込む）。ログイン中に画面を開くと、API が裏で取り込む（連携ごとに1日1回。SEO・GA4 の画面に「取り込み中…」が出て、終わると数字が出る）。
+4. http://localhost:3100 を開き、「Google でログイン」→「設定」で GA4 のプロパティを追加 →「リアルタイム」。
+5. Search Console・Bing の数字を見るときは、「設定」で連携する（GA4 は、プロパティを追加したサイトの分を取り込む）。ログイン中に画面を開くと、API が裏で取り込む（連携ごとに1日1回。SEO・GA4 の画面に「取り込み中…」が出て、終わると数字が出る）。
    手で取りたいとき・様子を見たいときは、取り込みのコマンドも使える（表・期間・行数・成否を1行ずつ出す）:
 
    ```bash

@@ -142,7 +142,7 @@ class CloudflareSync:
             token = await self._token(site, connection)
             zone = next((z for z in await self._call(self._client.zones, token) if z.name == target), None)
             if zone is None:
-                raise RuntimeError("このトークンで見られないドメインです。サイト設定で Cloudflare を紐づけ直してください")
+                raise RuntimeError("このトークンで見られないドメインです。設定で Cloudflare を紐づけ直してください")
         except Exception as e:  # noqa: BLE001 ログに残して、ほかのサイトは続ける
             return [
                 await self._log.write(site, "cloudflare", table, target=target, started_at=started_at, error=error_text(e))

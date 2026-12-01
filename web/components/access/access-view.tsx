@@ -75,7 +75,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
         {data && (
           <ImportNotices
             source="Cloudflare"
-            empty="Cloudflare と連携しているサイトがありません。サイト設定で連携してください。"
+            empty="Cloudflare と連携しているサイトがありません。設定で連携してください。"
             hasSites={data.sites.length > 0}
             imported={data.fetched_at !== null}
             running={sync.running}

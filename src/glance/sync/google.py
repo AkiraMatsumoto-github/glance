@@ -22,7 +22,7 @@ async def linked_client(
     connection: Connection,
     relink: str,
 ) -> GoogleClient:
-    """紐づけた利用者の許可で呼ぶクライアント。relink は、使えないときにすること（「サイト設定で Search Console を紐づけ直してください」など）。"""
+    """紐づけた利用者の許可で呼ぶクライアント。relink は、使えないときにすること（「設定で Search Console を紐づけ直してください」など）。"""
     async with sessions() as db:
         user = await db.get(User, connection.user_id) if connection.user_id else None
     if user is None:

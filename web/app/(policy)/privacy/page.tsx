@@ -28,7 +28,7 @@ export default function PrivacyPage() {
             の読み取りの許可（更新トークン）。
           </li>
           <li>
-            Google アナリティクスと Google Search Console のデータ：利用者がサイト設定で選んだプロパティ・サイトの、アクセス数・検索での表示回数とクリック数・検索語句・ページの
+            Google アナリティクスと Google Search Console のデータ：利用者が設定で選んだプロパティ・サイトの、アクセス数・検索での表示回数とクリック数・検索語句・ページの
             URL・インデックスの状況など。読み取るだけで、書き換えはしません。
           </li>
           <li>Bing Webmaster Tools の情報：利用者が入力した API キーと、それで取得した検索とクロールのデータ。</li>
