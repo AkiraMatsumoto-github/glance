@@ -123,13 +123,14 @@ class CloudflareToken(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-Source = Literal["gsc", "bing", "cloudflare"]  # 取り込むソース（GA4 は取り込まない）
+Source = Literal["gsc", "bing", "cloudflare", "ga4"]  # 取り込むソース
 
 
 class Connection(Base):
     """データ接続。ソースごとに1行で、この行があれば紐づけている。紐づけを外すと消す。
 
-    target は紐づけ先（Search Console・Bing のサイトの URL、Cloudflare はドメイン（ゾーンの名前）。GA4 はサイトのプロパティ ID を使うので空）。
+    target は紐づけ先（Search Console・Bing のサイトの URL、Cloudflare はドメイン（ゾーンの名前）、GA4 はプロパティ ID（サイトの
+    ga4_property_id と同じ。取得ログの紐づけ先とそろえるため。0007 までに作った GA4 の行は、0008 で埋めた））。
     Google（GA4・Search Console）は、どの利用者の更新トークンで API を呼ぶかを持つ。
     Bing・Cloudflare は、どのキー・トークンで API を呼ぶかを持つ（使っているキー・トークンは消せない）。
     """
@@ -166,7 +167,7 @@ class SyncRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
-    source: Mapped[str] = mapped_column(String(16))  # gsc / bing / cloudflare
+    source: Mapped[str] = mapped_column(String(16))  # gsc / bing / cloudflare / ga4
     table_name: Mapped[str] = mapped_column(String(64))
     # 取った先（Search Console・Bing のサイトの URL）。紐づけ先を変えたら、前の先の数字を消して取り直すのに使う
     target: Mapped[str | None] = mapped_column(Text)
@@ -178,6 +179,125 @@ class SyncRun(Base):
     note: Mapped[str | None] = mapped_column(Text)  # 成功したが、知らせておくこと（件数の上限に達した、など）
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class _Ga4Metrics:
+    """GA4 の共通の指標（database_design.md §3）。エンゲージメント時間は秒。"""
+
+    sessions: Mapped[int] = mapped_column(Integer)
+    engaged_sessions: Mapped[int] = mapped_column(Integer)
+    page_views: Mapped[int] = mapped_column(Integer)
+    engagement_seconds: Mapped[int] = mapped_column(Integer)
+    key_events: Mapped[int] = mapped_column(Integer)
+
+
+class Ga4DailyTotal(_Ga4Metrics, Base):
+    """GA4 の全体（日付×言語×ランディングページ）。全体の数字・ランディングページの表はここから出す（database_design.md §3）。
+    ランディングページは、日ごとにセッションの多い順に上位300と、残りを足した「(その他)」。(not set) はいつも残す。"""
+
+    __tablename__ = "ga4_totals"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    landing_page: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class Ga4DailyPage(Base):
+    """GA4 の閲覧ページ（日付×ページ×タイトル×言語）。日ごとに PV の多い順に上位300ページと、残りを足した「(その他)」（タイトルは空）。"""
+
+    __tablename__ = "ga4_pages"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    page: Mapped[str] = mapped_column(Text, primary_key=True)
+    page_title: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    page_views: Mapped[int] = mapped_column(Integer)
+    engagement_seconds: Mapped[int] = mapped_column(Integer)
+
+
+class Ga4DailyAudience(_Ga4Metrics, Base):
+    """GA4 のオーディエンス（日付×チャネル×デバイス×新規/リピーター×国×言語×ランディングページ）。
+    チャネル・デバイス・新規/リピーター・国の数はここから出す。ランディングページは全体の表と同じ上位300と「(その他)」。
+    地域は持たない（1つのセッションが複数の地域に数えられ、合計が全体より約1割多くなったため。2026-12-01 利用者の決定）。"""
+
+    __tablename__ = "ga4_audience"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    channel: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[str] = mapped_column(Text, primary_key=True)
+    new_vs_returning: Mapped[str] = mapped_column(Text, primary_key=True)
+    country: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    landing_page: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class Ga4DailyUtmDevice(_Ga4Metrics, Base):
+    """GA4 の UTM×デバイス（日付×参照元×メディア×キャンペーン×term×content×デバイス×言語×ランディングページ）。
+    参照元/メディアの数はここから出す。チャネルは持たない（軸が9個を超えるため。database_design.md §3）。"""
+
+    __tablename__ = "ga4_utm_device"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    medium: Mapped[str] = mapped_column(Text, primary_key=True)
+    campaign: Mapped[str] = mapped_column(Text, primary_key=True)
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    content: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    landing_page: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class Ga4DailyEvent(Base):
+    """GA4 のイベント（日付×イベント名×チャネル×デバイス×言語×ランディングページ）。"""
+
+    __tablename__ = "ga4_events"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    event_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    channel: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    landing_page: Mapped[str] = mapped_column(Text, primary_key=True)
+    event_count: Mapped[int] = mapped_column(Integer)
+
+
+class Ga4Users(Base):
+    """GA4 のユーザー数（期間の単位×期間の始まり×内訳の種類×内訳の値×言語）。database_design.md §3。
+    いまは画面のカードに使う、日ごと（period=day）の全体（breakdown=total、値は空）だけを取る。"""
+
+    __tablename__ = "ga4_users"
+
+    site_id: Mapped[int] = _site_fk()
+    period: Mapped[str] = mapped_column(String(8), primary_key=True)  # day / week / month
+    date: Mapped[date] = mapped_column(Date, primary_key=True)  # 期間の始まり
+    breakdown: Mapped[str] = mapped_column(String(32), primary_key=True)  # total / channel / device / new_vs_returning / country
+    breakdown_value: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    users: Mapped[int] = mapped_column(Integer)
+    new_users: Mapped[int] = mapped_column(Integer)
+    active_users: Mapped[int] = mapped_column(Integer)
+
+
+class Ga4Hourly(_Ga4Metrics, Base):
+    """GA4 の1時間ごと（日時×チャネル×参照元×メディア×キャンペーン×デバイス×言語×ランディングページなしか）。直近14日だけ持つ。"""
+
+    __tablename__ = "ga4_hourly"
+
+    site_id: Mapped[int] = _site_fk()
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)  # 時の始まり（日本時間）
+    channel: Mapped[str] = mapped_column(Text, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    medium: Mapped[str] = mapped_column(Text, primary_key=True)
+    campaign: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[str] = mapped_column(Text, primary_key=True)
+    language: Mapped[str] = mapped_column(Text, primary_key=True)
+    no_landing: Mapped[bool] = mapped_column(Boolean, primary_key=True)  # ランディングページなし（(not set)）のセッションか
 
 
 class _GscMetrics:

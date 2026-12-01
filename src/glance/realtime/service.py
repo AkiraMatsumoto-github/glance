@@ -18,7 +18,8 @@ MINUTES = 30
 TOP_PAGES = 20
 TOP_EVENTS = 20  # 画面では、選んだサイトを合わせて回数の多い10件を出す
 TOP_COUNTRIES = 10  # 画面では、選んだサイトで UU の多い国を3つ出し、残りは「その他」にまとめる
-SITE_TIMEOUT_SECONDS = 10.0
+# 1サイトの6回の呼び出しを待つ長さ（2026-11-30 利用者の決定で10秒から伸ばした。手元の実測は1サイト1〜1.5秒）
+SITE_TIMEOUT_SECONDS = 15.0
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,8 @@ async def _fetch_site(client: GoogleClient, target: SiteTarget, timeout: float) 
     except ReauthRequired:
         raise
     except TimeoutError:
+        # どれくらい起きているかを、後から API のログ（journalctl -u glance-api）で数えられるように残す
+        log.warning("リアルタイムが時間切れになった: site_id=%s（%s秒）", target.site_id, timeout)
         return {**base, "status": "error", "error": "timeout"}
     except GooglePermissionDenied:
         return {**base, "status": "error", "error": "permission_denied"}

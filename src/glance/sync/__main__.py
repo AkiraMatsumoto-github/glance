@@ -1,6 +1,6 @@
-"""Search Console・Bing・Cloudflare の数字を取り込むコマンド（technical_design.md §6.5）。
+"""Search Console・Bing・Cloudflare・GA4 の数字を取り込むコマンド（technical_design.md §6.5）。
 
-    uv run python -m glance.sync              # 紐づけた全サイトの GSC・Bing・Cloudflare
+    uv run python -m glance.sync              # 紐づけた全サイトの GSC・Bing・Cloudflare・GA4
     uv run python -m glance.sync --source bing
     uv run python -m glance.sync --site 1 --site 3
     uv run python -m glance.sync --months 16  # Search Console の過去分（16ヶ月前の月初から、まだ数字の無い日）
@@ -34,7 +34,7 @@ def _print(outcome: Outcome) -> None:
 
 
 async def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="python -m glance.sync", description="Search Console・Bing・Cloudflare の数字を取り込む")
+    parser = argparse.ArgumentParser(prog="python -m glance.sync", description="Search Console・Bing・Cloudflare・GA4 の数字を取り込む")
     parser.add_argument("--source", choices=[*SOURCES, "all"], default="all", help="取るソース（既定は全部）")
     parser.add_argument("--site", type=int, action="append", help="サイト ID（何度でも。省略すると紐づけた全サイト）")
     parser.add_argument(
@@ -69,7 +69,7 @@ async def main(argv: list[str]) -> int:
     finally:
         await engine.dispose()
     if not outcomes:
-        print("取り込むサイトがありません。サイト設定で Search Console・Bing・Cloudflare を紐づけてください。")
+        print("取り込むサイトがありません。サイト設定でサイトを追加し、Search Console・Bing・Cloudflare を紐づけてください。")
     return 1 if any(o.error for o in outcomes) else 0
 
 

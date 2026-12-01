@@ -33,7 +33,7 @@ class SeoQuery(SeoItem):
 
 
 class SeoPage(SeoItem):
-    title: str | None  # 本物はタイトルを持っていない（GA4 の取り込みを作るまで None。画面はパスを出す）
+    title: str | None  # GA4 のページの表に同じパスがあるときだけ（glance/page_titles.py）。無ければ None で、画面はパスを出す
     path: str
 
 

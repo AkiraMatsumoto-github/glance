@@ -3,7 +3,7 @@
 export type Me = { email: string };
 
 // 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の、取り込みが動いているソース
-export type SyncSource = "gsc" | "bing" | "cloudflare";
+export type SyncSource = "gsc" | "bing" | "cloudflare" | "ga4";
 export type SyncStatus = { running: SyncSource[] };
 
 // Search Console・Bing・Cloudflare の紐づけ先と、Bing・Cloudflare で使うキー・トークン。紐づけていないものは null
@@ -85,7 +85,7 @@ export type SeoDay = SeoTotals & { date: string };
 // position は、表示回数の重みつき平均（Bing で順位が分からないものは null）
 type SeoItem = { clicks: number; impressions: number; position: number | null; compare_clicks: number | null };
 export type SeoQuery = SeoItem & { query: string };
-// 本物はページのタイトルを持っていない（GA4 の取り込みを作るまで null。パスを出す）
+// タイトルは、GA4 のページの表に同じパスがあるときだけ（無ければ null。パスを出す）
 export type SeoPage = SeoItem & { title: string | null; path: string };
 // indexed はその日のインデックス数（在庫なので足さない）。数字のない日は null
 export type CrawlDay = { date: string; crawled: number | null; indexed: number | null; errors: number | null };
@@ -194,9 +194,9 @@ export type CrawlerRow = {
   key: string;
   title: string; // 運営会社の名前、または「一覧に無いボット」
   bots: string[];
-  totals: CrawlerCounts;
-  compare_totals: CrawlerCounts | null; // 比べる期間の合計（指標ごとの「前と比べて」）。比べないときは null
-  sites: (CrawlerCounts & { site_id: number })[]; // 全サイト（サイトの並び順）
+  // 全サイト（サイトの並び順）。compare は比べる期間のそのサイトの数（指標ごとの「前と比べて」）。比べないときは null。
+  // 合計と「前と比べて」は、画面で選んだサイトの数を足して出す
+  sites: (CrawlerCounts & { site_id: number; compare: CrawlerCounts | null })[];
 };
 export type AccessCrawlers = { sites: { site_id: number; name: string }[]; crawlers: CrawlerRow[] };
 export type CrawlerItem = {
@@ -210,7 +210,7 @@ export type CrawlerItem = {
   agents: { name: string; user_agent: string; verified: string | null; requests: number }[];
 };
 
-// GA4（docs/01_design/technical_design.md §6.7）。いまはデモ（/api/demo/ga4…）だけ。
+// GA4（docs/01_design/technical_design.md §6.7）。本物（/api/ga4…）とデモ（/api/demo/ga4…）は同じ形。
 // 数字は、言語のフィルターと「ランディングページなしを除く」を当てたあとのもの
 export type Ga4RowKind = "landing" | "page" | "country" | "event";
 // 上位に入らなかった分をまとめた行の key（ランディングページ・閲覧ページの表）
@@ -232,9 +232,9 @@ export type Ga4Site = {
 // 流入の表（チャネル・参照元/メディア × サイト）の1行
 export type FlowRow = {
   key: string; // チャネル（Organic Search など）・参照元/メディア（google / organic など）。GA4 の値のまま（英語）
-  totals: Ga4Counts;
-  compare_totals: Ga4Counts | null;
-  sites: (Ga4Counts & { site_id: number })[]; // 全サイト（サイトの並び順）
+  // 全サイト（サイトの並び順）。compare は比べる期間のそのサイトの数。比べないときは null。
+  // 合計と「前と比べて」は、画面で選んだサイトの数を足して出す
+  sites: (Ga4Counts & { site_id: number; compare: Ga4Counts | null })[];
 };
 export type Share = { key: string; sessions: number };
 export type SiteShares = { site_id: number; device: Share[]; new_vs_returning: Share[] };
@@ -242,12 +242,12 @@ export type Ga4 = {
   period: Span;
   compare: Span | null;
   bucket: Bucket;
-  data_until: string;
+  data_until: string | null; // 取り込んだ数字がある最終日（今日は途中なので昨日まで）。本物で、まだ何も取り込んでいなければ null
   hourly_from: string; // 1時間ごとの数字がある最初の日（期間も比べる期間もこの日から後のときだけ、1時間ごとを選べる）
   languages: string[]; // 1つ選べる言語（期間のセッションの多い順）
   sites: Ga4Site[];
-  channels: FlowRow[]; // セッションの多い順
-  source_medium: FlowRow[]; // セッションの多い順に100件まで
+  channels: FlowRow[]; // 全サイトのセッションの多い順
+  source_medium: FlowRow[]; // 全サイトのセッションの多い順。サイトごとの上位100件を合わせたもの
   shares: SiteShares[]; // サイトの並び順
 };
 // 値は、ランディングページ・国はセッション、閲覧ページは PV、イベントは回数。
@@ -267,8 +267,8 @@ export type FlowKind = "channel" | "source_medium";
 export type FlowPoint = { time: string; sessions: number };
 export type FlowItem = {
   bucket: Bucket;
-  totals: Ga4Counts; // 全サイトの合計
+  totals: Ga4Counts; // 選んだサイトの合計
   compare_totals: Ga4Counts | null;
-  sites: { site_id: number; name: string; series: FlowPoint[]; compare_series: FlowPoint[] | null }[]; // 全サイト
-  landing: Ga4Row[]; // そこから入ったランディングページ（全サイト。表と同じ形）
+  sites: { site_id: number; name: string; series: FlowPoint[]; compare_series: FlowPoint[] | null }[]; // 選んだサイト
+  landing: Ga4Row[]; // そこから入ったランディングページ（選んだサイト。表と同じ形）
 };

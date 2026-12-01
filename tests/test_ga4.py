@@ -1,8 +1,9 @@
 """GA4 の画面のデモの API（GET /api/demo/ga4…。glance/ga4/）と、本物と共通の組み立て（glance/ga4/build.py）。"""
 
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient
 
 from glance.ga4 import build
@@ -11,7 +12,9 @@ from glance.ga4.schemas import OTHER, Ga4Counts
 from glance.periods import PeriodError, Range
 from glance.query import SHORT_TEXT_MAX_LENGTH
 from glance.report import TOP
-from tests.conftest import db_query
+from glance.jst import JST
+from glance.sync import ga4 as ga4_sync
+from tests.conftest import add_site, db_query, make_syncer
 
 SITES = ["デモサイト A", "デモサイト B", "デモサイト C", "デモサイト D", "デモサイト E"]
 UNTIL = date(2026, 11, 29)
@@ -27,10 +30,12 @@ async def test_demo_overview_needs_no_login_and_touches_no_data(client: AsyncCli
     assert len(site["series"]) == len(site["compare_series"]) == 28
     assert set(site["totals"]) == {"page_views", "sessions", "users", "engagement_seconds"}
     assert set(site["series"][0]) == {"time", "page_views", "sessions", "engagement_seconds"}
-    assert set(body["channels"][0]["totals"]) == {"sessions", "page_views", "engagement_seconds"}
-    # チャネル・参照元/メディアは多い順で、全サイトの列を持つ
+    # チャネル・参照元/メディアは全サイトの多い順で、全サイトの列（比べる期間の数つき）を持つ。
+    # 合計は画面が選んだサイトから出すので、API は返さない（2026-11-30）
+    assert set(body["channels"][0]["sites"][0]) == {"site_id", "sessions", "page_views", "engagement_seconds", "compare"}
+    assert "totals" not in body["channels"][0] and "compare_totals" not in body["channels"][0]
     for flows in (body["channels"], body["source_medium"]):
-        sessions = [c["totals"]["sessions"] for c in flows]
+        sessions = [sum(s["sessions"] for s in c["sites"]) for c in flows]
         assert sessions == sorted(sessions, reverse=True)
         assert all([s["site_id"] for s in c["sites"]] == [1, 2, 3, 4, 5] for c in flows)
     assert body["source_medium"][0]["key"] == "google / organic"
@@ -97,25 +102,39 @@ async def test_demo_rows(client: AsyncClient) -> None:
 
 async def test_demo_flow_item(client: AsyncClient) -> None:
     url = "/api/demo/ga4/flows/item"
+    every = [1, 2, 3, 4, 5]
+    keys = ("page_views", "sessions", "engagement_seconds")
     overview = (await client.get("/api/demo/ga4?period=last_7_days")).json()
     channel = overview["channels"][0]
-    item = (await client.get(url, params={"kind": "channel", "key": channel["key"], "period": "last_7_days"})).json()
-    # 中身の合計は表の行と同じで、サイトごとの推移を足すと合計になる
-    assert item["totals"] == channel["totals"]
+    params = {"kind": "channel", "key": channel["key"], "period": "last_7_days"}
+    item = (await client.get(url, params={**params, "sites": every})).json()
+    # 全サイトを選ぶと、中身の合計は表の行の全サイトの和で、サイトごとの推移を足すと合計になる
+    assert item["totals"] == {k: sum(s[k] for s in channel["sites"]) for k in keys}
     assert sum(p["sessions"] for s in item["sites"] for p in s["series"]) == item["totals"]["sessions"]
     assert [s["name"] for s in item["sites"]] == SITES
     assert len(item["sites"][0]["series"]) == len(item["sites"][0]["compare_series"]) == 7
     # ランディングページは全サイトの表と同じ形（多い順に TOP 件と (その他)）
     assert item["landing"][-1]["key"] == OTHER
     assert item["landing"][0]["engagement_seconds"] is not None
+    # 選んだサイトだけで作る（表と同じサイトの数にするため。2026-11-30 利用者の依頼）
+    picked = (await client.get(url, params={**params, "sites": [2, 4]})).json()
+    mine = [s for s in channel["sites"] if s["site_id"] in (2, 4)]
+    assert [s["site_id"] for s in picked["sites"]] == [2, 4]
+    assert picked["totals"] == {k: sum(s[k] for s in mine) for k in keys}
+    assert picked["compare_totals"] == {k: sum(s["compare"][k] for s in mine) for k in keys}
+    assert {r["site_id"] for r in picked["landing"]} <= {2, 4, None}
+    # 選ばないと断る。無いサイトが入っていれば、無いのと同じ
+    assert (await client.get(url, params=params)).status_code == 422
+    assert (await client.get(url, params={**params, "sites": [1, 99]})).status_code == 404
 
     source = overview["source_medium"][0]["key"]
-    hourly = (await client.get(url, params={"kind": "source_medium", "key": source, "period": "last_7_days", "bucket": "hour"})).json()
+    hourly_params = {"kind": "source_medium", "key": source, "period": "last_7_days", "bucket": "hour", "sites": every}
+    hourly = (await client.get(url, params=hourly_params)).json()
     assert hourly["bucket"] == "hour" and len(hourly["sites"][0]["series"]) == 7 * 24
     # AI Assistant は 2026-05-13 から。前年と比べると、比べる期間には無い
-    ai = (await client.get(url, params={"kind": "channel", "key": "AI Assistant", "compare": "previous_year"})).json()
+    ai = (await client.get(url, params={"kind": "channel", "key": "AI Assistant", "compare": "previous_year", "sites": every})).json()
     assert ai["compare_totals"]["sessions"] == 0
-    assert (await client.get(url, params={"kind": "channel", "key": "Nothing"})).status_code == 404
+    assert (await client.get(url, params={"kind": "channel", "key": "Nothing", "sites": every})).status_code == 404
     assert (await client.get(url, params={"kind": "device", "key": "mobile"})).status_code == 422
 
 def test_language_matches() -> None:
@@ -162,11 +181,16 @@ def test_flow_rows_fill_missing_sites_and_cut() -> None:
     rows = build.flow_rows([1, 2], now, {1: {}, 2: {"Direct": Ga4Counts(sessions=5)}})
     assert len(rows) == 1
     assert [(s.site_id, s.sessions) for s in rows[0].sites] == [(1, 3), (2, 0)]
-    assert rows[0].compare_totals is not None and rows[0].compare_totals.sessions == 5
-    # 多い順に TOP 件まで
-    many = {1: {f"s{i} / referral": Ga4Counts(sessions=i + 1) for i in range(TOP + 5)}}
-    cut = build.flow_rows([1], many, None)
-    assert len(cut) == TOP and cut[0].key == f"s{TOP + 4} / referral" and cut[0].compare_totals is None
+    # 比べる期間の数は、サイトごとに返す（画面が選んだサイトで「前と比べて」を出すため）
+    assert [s.compare.sessions if s.compare else None for s in rows[0].sites] == [0, 5]
+    # サイトごとに多い順に TOP 件までを合わせる（小さいサイトだけを選んでも、そのサイトの上位が欠けない。2026-11-30）
+    many = {
+        1: {f"s{i} / referral": Ga4Counts(sessions=i + 100) for i in range(TOP + 5)},
+        2: {"small / referral": Ga4Counts(sessions=1)},
+    }
+    cut = build.flow_rows([1, 2], many, None)
+    assert len(cut) == TOP + 1 and cut[0].key == f"s{TOP + 4} / referral" and cut[-1].key == "small / referral"
+    assert all(s.compare is None for s in cut[0].sites)
 
 
 def test_site_shares() -> None:
@@ -174,3 +198,81 @@ def test_site_shares() -> None:
     # 多い順で、0 は出さない
     assert [s.key for s in shares.device] == ["desktop", "mobile"]
     assert [s.key for s in shares.new_vs_returning] == ["new"]
+
+
+# --- 本物（GET /api/ga4…。取り込んだ表から。glance/ga4/service.py）---------------------------------------
+
+
+async def _imported(app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> tuple[dict, dict]:
+    """2つのサイトを足し、ダミーの GA4 を前の月の月初から今日まで取り込む（月初でも直近7日がそろうように）。"""
+    monkeypatch.setattr(ga4_sync, "FIRST_MONTHS", 1)
+    first = await add_site(client, "900000001")
+    second = await add_site(client, "900000002")
+    await make_syncer(app, datetime.now(JST)).run({"ga4"})
+    return first, second
+
+
+async def test_real_needs_login(client: AsyncClient) -> None:
+    for url in ("/api/ga4", "/api/ga4/rows?kind=landing", "/api/ga4/flows/item?kind=channel&key=Direct&sites=1"):
+        assert (await client.get(url)).status_code == 401
+
+
+async def test_real_overview_before_import(logged_in: AsyncClient) -> None:
+    # サイトが無いときは空。足しても、取り込む前は data_until が null
+    empty = (await logged_in.get("/api/ga4")).json()
+    assert empty["sites"] == [] and empty["data_until"] is None
+    await add_site(logged_in, "900000001")
+    body = (await logged_in.get("/api/ga4")).json()
+    assert [s["name"] for s in body["sites"]] == ["LogiShift"] and body["data_until"] is None
+    assert body["sites"][0]["totals"] == {"page_views": 0, "sessions": 0, "engagement_seconds": 0, "users": 0}
+
+
+async def test_real_overview_matches_imported(
+    app: FastAPI, logged_in: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, _second = await _imported(app, logged_in, monkeypatch)
+    today = datetime.now(JST).date()
+    body = (await logged_in.get("/api/ga4?period=last_7_days&language=all&exclude_no_landing=false")).json()
+    # 今日は途中なので、data_until は昨日
+    assert body["data_until"] == (today - timedelta(days=1)).isoformat()
+    assert [s["name"] for s in body["sites"]] == ["LogiShift", "TechShift"]
+    site = body["sites"][0]
+    start = today - timedelta(days=7)
+    [(sessions, page_views)] = db_query(
+        database_url,
+        "SELECT sum(sessions), sum(page_views) FROM ga4_totals WHERE site_id = %s AND date BETWEEN %s AND %s",
+        (first["id"], start, today - timedelta(days=1)),
+    )
+    assert (site["totals"]["sessions"], site["totals"]["page_views"]) == (sessions, page_views)
+    assert sum(p["sessions"] for p in site["series"]) == sessions and len(site["series"]) == 7
+    assert {c["key"] for c in body["channels"]} == {"Organic Search", "Direct"}
+    assert {c["key"] for c in body["source_medium"]} == {"google / organic", "(direct) / organic"}
+    assert set(body["languages"]) == {"Japanese", "English"}
+    # 言語で絞ると減る。「ランディングページなしを除く」でも減る
+    japanese = (await logged_in.get("/api/ga4?period=last_7_days&language=japanese&exclude_no_landing=false")).json()
+    excluded = (await logged_in.get("/api/ga4?period=last_7_days&language=all")).json()
+    assert japanese["sites"][0]["totals"]["sessions"] < sessions
+    assert excluded["sites"][0]["totals"]["sessions"] < sessions
+    # 1時間ごとは、直近14日の中で
+    hourly = (await logged_in.get("/api/ga4?period=last_7_days&compare=none&bucket=hour&language=all")).json()
+    assert len(hourly["sites"][0]["series"]) == 7 * 24
+
+
+async def test_real_rows_and_flow(app: FastAPI, logged_in: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = await _imported(app, logged_in, monkeypatch)
+    landing = (await logged_in.get(f"/api/ga4/rows?kind=landing&site={first['id']}&language=all")).json()["rows"]
+    assert {r["key"] for r in landing} == {"/", "/glossary/wms/", "/news/2024-problem/", "/tools/倉庫/"}
+    # タイトルはページの表から付ける（ダミーは2つのタイトル）
+    assert all(r["title"] for r in landing) and all(r["site_id"] == first["id"] for r in landing)
+    pages = (await logged_in.get("/api/ga4/rows?kind=page&language=all")).json()["rows"]
+    assert {r["site_id"] for r in pages} == {first["id"], second["id"]} and pages[0]["page_views"] is None
+    assert [r["key"] for r in (await logged_in.get("/api/ga4/rows?kind=country&language=all")).json()["rows"]][:1] in (["JP"], ["US"])
+    assert (await logged_in.get("/api/ga4/rows?kind=landing&site=999")).status_code == 404
+
+    url = "/api/ga4/flows/item"
+    item = (await logged_in.get(url, params={"kind": "channel", "key": "Direct", "sites": [first["id"]], "language": "all"})).json()
+    assert [s["site_id"] for s in item["sites"]] == [first["id"]] and item["totals"]["sessions"] > 0
+    source = await logged_in.get(url, params={"kind": "source_medium", "key": "google / organic", "sites": [first["id"], second["id"]]})
+    assert source.status_code == 200 and len(source.json()["sites"]) == 2
+    assert (await logged_in.get(url, params={"kind": "channel", "key": "Nothing", "sites": [first["id"]]})).status_code == 404
+    assert (await logged_in.get(url, params={"kind": "channel", "key": "Direct", "sites": [999]})).status_code == 404

@@ -122,10 +122,12 @@ class SlowFake(FakeGoogleClient):
 
 
 @pytest.mark.parametrize("google", [SlowFake(latency=(0, 0))])
-async def test_slow_site_times_out(logged_in: AsyncClient) -> None:
+async def test_slow_site_times_out(logged_in: AsyncClient, caplog: pytest.LogCaptureFixture) -> None:
     await add_site(logged_in, "900000001")
     site = (await logged_in.get("/api/realtime")).json()["sites"][0]
     assert site["error"] == "timeout"
+    # 時間切れは API のログに残す（どれくらい起きているかを後から数えるため。2026-11-30）
+    assert f"リアルタイムが時間切れになった: site_id={site['site_id']}" in caplog.text
 
 
 async def test_demo_needs_no_login_and_touches_no_data(

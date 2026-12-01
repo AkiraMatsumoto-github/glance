@@ -150,16 +150,15 @@ class CrawlerCounts(BaseModel):
 
 class CrawlerSite(CrawlerCounts):
     site_id: int
+    compare: CrawlerCounts | None  # 比べる期間の、このサイトの数（指標ごとの「前と比べて」に使う）。比べないときは None
 
 
 class CrawlerRow(BaseModel):
-    """クローラーの表の1行（GET /api/access/crawlers）。"""
+    """クローラーの表の1行（GET /api/access/crawlers）。合計と「前と比べて」は、画面が選んだサイトの数を足して出す。"""
 
     key: str  # 行の印。運営会社の名前、一覧に無いボットは "other"。中身を聞くとき（…/crawlers/item?key=）に渡す
     title: str  # 運営会社の名前、または「一覧に無いボット」（ボット判定はあるが Radar の一覧に合わないもの）
     bots: list[str]  # ボットの名前（多い順）。一覧に無いボットは UA の短い名前
-    totals: CrawlerCounts  # 全サイトの合計
-    compare_totals: CrawlerCounts | None  # 比べる期間の全サイトの合計（指標ごとの「前と比べて」に使う）。比べないときは None
     sites: list[CrawlerSite]  # 全サイト（サイトの並び順。来ていなければ 0）
 
 
@@ -185,17 +184,17 @@ class CrawlerAgent(BaseModel):
     name: str
     user_agent: str
     verified: str | None
-    requests: int  # 全サイトの合計
+    requests: int  # 選んだサイトの合計
 
 
 class CrawlerItem(BaseModel):
-    """クローラーの行を押したときの中身（GET /api/access/crawlers/item）。"""
+    """クローラーの行を押したときの中身（GET /api/access/crawlers/item）。画面で選んだサイトだけで作る。"""
 
     title: str  # 運営会社の名前、または「一覧に無いボット」
     bots: list[str]
-    totals: CrawlerCounts
+    totals: CrawlerCounts  # 選んだサイトの合計
     compare_requests: int | None
     bucket: Bucket
-    sites: list[CrawlerSiteSeries]  # サイト×このクローラーの、時間ごとの推移（全サイト）
+    sites: list[CrawlerSiteSeries]  # サイト×このクローラーの、時間ごとの推移（選んだサイト）
     statuses: list[StatusCount]  # 返したステータスの内訳（多い順）
     agents: list[CrawlerAgent]  # このクローラーの UA（多い順）

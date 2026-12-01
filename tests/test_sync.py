@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+import asyncio
 import ipaddress
 import socket
 import tracemalloc
@@ -15,6 +16,7 @@ from httpx import AsyncClient
 
 from glance.google.fake import FakeGoogleClient
 from glance.google.client import GoogleQuotaExceeded, GscRow
+from glance.sync import google as google_sync
 from glance.sync import gsc
 from glance.sync.gsc import GscSync, gsc_values, months_ago
 from glance.sync.runner import Syncer
@@ -52,7 +54,7 @@ def short_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
     # 上限に当たったときに待たない。最初の月（9月）は整理しない月になるので、10月を整理の確かめに使う
     monkeypatch.setattr(gsc, "FIRST_MONTHS", 2)
     monkeypatch.setattr(gsc, "MAX_MONTHS", 2)
-    monkeypatch.setattr(gsc, "GSC_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(google_sync, "QUOTA_BACKOFF_SECONDS", 0)
 
 
 def test_values() -> None:
@@ -262,12 +264,16 @@ async def test_seo_report(app: FastAPI, logged_in: AsyncClient, database_url: st
     assert report["totals"] == {"clicks": clicks, "impressions": impressions, "position": round(weighted / impressions, 1)}
     assert len(report["daily"]) == 7 and len(report["compare_daily"]) == 7
     assert sum(d["clicks"] for d in report["daily"]) == clicks
-    # クエリ・ページはクリックの多い順。比べる期間のクリックが付く。ページのタイトルは無く、パスを出す
+    # クエリ・ページはクリックの多い順。比べる期間のクリックが付く。GA4 を取り込む前は、ページのタイトルは無い（パスを出す）
     assert [q["clicks"] for q in report["queries"]] == sorted((q["clicks"] for q in report["queries"]), reverse=True)
     assert all(q["compare_clicks"] is not None for q in report["queries"])
     assert {p["path"] for p in report["pages"]} == {"/", "/glossary/wms/", "/news/2024-problem/", "/tools/倉庫/"}
     assert all(p["title"] is None for p in report["pages"])
     assert report["crawl"] is None
+    # GA4 のページの表に同じパスがあれば、タイトルを付ける（2026-12-01 利用者の決定）
+    await syncer(app, date.today()).run({"ga4"})
+    titled = (await logged_in.get("/api/seo", params={"period": "last_7_days"})).json()["sites"][0]["pages"]
+    assert all(p["title"] in ("WMS とは | ダミー", "2024年問題 | ダミー") for p in titled)
 
     bing = (await logged_in.get("/api/seo", params={"engine": "bing", "period": "last_28_days"})).json()
     report = bing["sites"][0]
@@ -587,12 +593,14 @@ def _synced(database_url: str) -> dict[str, int]:
 async def test_open_syncs_once_a_day(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     site = await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     response = await logged_in.post("/api/sync", json={})
-    assert response.status_code == 200 and response.json() == {"running": ["gsc"]}
+    # サイトを追加すると GA4 も紐づく（サイトは GA4 のプロパティから作る）
+    assert response.status_code == 200 and response.json() == {"running": ["gsc", "ga4"]}
     await app.state.auto_sync.wait()
     assert (await logged_in.get("/api/sync")).json() == {"running": []}
     first = _synced(database_url)
-    assert set(first) == {"gsc"}
+    assert set(first) == {"gsc", "ga4"}
     assert db_query(database_url, "SELECT count(*) > 0 FROM gsc_site") == [(True,)]
+    assert db_query(database_url, "SELECT count(*) > 0 FROM ga4_totals") == [(True,)]
 
     # 同じ日に開き直しても、取り直さない
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
@@ -613,14 +621,14 @@ async def test_open_counts_failures_as_done(app: FastAPI, logged_in: AsyncClient
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     # 紐づけた人がいない（失敗する）紐づけも、その日は取り直さない（同じ失敗で何度も呼ばない）
     db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc"]}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "ga4"]}
     await app.state.auto_sync.wait()
-    assert db_query(database_url, "SELECT bool_and(NOT ok) FROM sync_runs") == [(True,)]
+    assert db_query(database_url, "SELECT bool_and(NOT ok) FROM sync_runs WHERE source = 'gsc'") == [(True,)]
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
 
 
 async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
-    # SEO の「更新」: 今日失敗したままの Search Console は取り直し、取り終えていれば取らない（2026-11-30 利用者の決定）
+    # SEO の「更新」: 失敗したままの Search Console は取り直し、1時間以内に取り終えていれば取らない（2026-11-30 利用者の決定）
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     [(user_id,)] = db_query(database_url, "SELECT user_id FROM connections WHERE source = 'gsc'")
     db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
@@ -632,6 +640,10 @@ async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: As
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT bool_or(ok) FROM sync_runs WHERE source = 'gsc'") == [(True,)]
     assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": []}
+    # 成功してから1時間たてば、「更新」で取り直す（直近の数字や新しい日が、1日の中でも入るため）
+    db_query(database_url, "UPDATE sync_runs SET started_at = started_at - interval '61 minutes'")
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": ["gsc"]}
+    await app.state.auto_sync.wait()
 
 async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     # ほかの顧客のサイト（Search Console を紐づけ済み）は取らない
@@ -649,7 +661,7 @@ async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, d
     # 自分のサイトに紐づけが無ければ、何も始めない
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc"]}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "ga4"]}
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT count(*) FROM sync_runs WHERE site_id = %s", (other_site,)) == [(0,)]
     assert _synced(database_url)["gsc"] > 0
@@ -658,3 +670,10 @@ async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, d
 async def test_open_sync_requires_login(client: AsyncClient) -> None:
     assert (await client.post("/api/sync", json={})).status_code == 401
     assert (await client.get("/api/sync")).status_code == 401
+
+
+async def test_concurrent_gsc_syncs_do_not_collide(app: FastAPI, logged_in: AsyncClient) -> None:
+    # 画面を開いたときの取り込みと、手で動かすコマンドが、同じサイトを同時に取っても、同じ日の行は重ならない（サイトマップも）
+    await linked_site(logged_in)
+    first, second = await asyncio.gather(syncer(app).run({"gsc"}), syncer(app).run({"gsc"}))
+    assert all(o.error is None for o in [*first, *second]), [o.error for o in [*first, *second]]

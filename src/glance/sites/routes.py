@@ -222,7 +222,7 @@ async def create_site(body: SiteCreate, request: Request, db: Db, user: CurrentU
     )
     db.add(site)
     await db.flush()
-    db.add(Connection(site_id=site.id, source="ga4", auth_method="google", user_id=user.id))
+    db.add(Connection(site_id=site.id, source="ga4", auth_method="google", user_id=user.id, target=site.ga4_property_id))
     if body.gsc_site_url is not None:
         await set_link(
             db, site.id, "gsc", body.gsc_site_url, auth_method="google", user_id=user.id, bing_key_id=None,

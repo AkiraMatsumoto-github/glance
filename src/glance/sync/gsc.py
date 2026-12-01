@@ -16,21 +16,29 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from glance.db.models import Connection, GscPage, GscQueryPage, GscSite, Site, SitemapUrl, SyncRun, User
-from glance.google.client import GoogleClient, GoogleQuotaExceeded, GscRow
+from glance.db.models import Connection, GscPage, GscQueryPage, GscSite, Site, SitemapUrl, SyncRun
+from glance.google.client import GoogleClient, GscRow
 from glance.google.factory import GoogleFactory
-from glance.sync.common import CHUNK, Outcome, SyncLog, error_text
+from glance.sync.common import (
+    CHUNK,
+    FIRST_MONTHS,
+    OVERLAP_DAYS,
+    Outcome,
+    SyncLog,
+    error_text,
+    months_ago,
+    span_days,
+    wait_turn,
+)
+from glance.sync.google import linked_client, with_quota_retries
 from glance.sync.sitemap import SitemapFetcher, sitemap_paths
 from glance.sync.values import country_code, device, page_path
 
-FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。過去分はコマンドの --months で取る）
 MAX_MONTHS = 16  # GSC は16ヶ月前まで（data_sources.md §6）
-OVERLAP_DAYS = 3  # 直近は確定していないので、取得済みの最終日の3日前から取り直す（data_sources.md §1）
 ROW_LIMIT = 25_000  # 1回の取得の上限。これを超える日は startRow で続きを取る
-# GSC の上限は、利用者ごとに1分1,200回。同時に呼ぶのは3つまでにし、上限に当たったら待ってやり直す
+# GSC の上限は、利用者ごとに1分1,200回。同時に呼ぶのは3つまでにし、上限に当たったら待ってやり直す（glance/sync/google.py）
 GSC_CONCURRENCY = 3
-GSC_RETRIES = 5
-GSC_BACKOFF_SECONDS = 15.0  # 15秒、30秒、60秒…と待つ
+RELINK = "サイト設定で Search Console を紐づけ直してください"
 SMALL_QUERY_IMPRESSIONS = 10  # 月の表示回数がこれ未満のクエリを整理する（data_sources.md §3）
 
 GscModel = type[GscSite] | type[GscPage] | type[GscQueryPage]
@@ -45,18 +53,8 @@ SITEMAP_TABLE = "sitemap_urls"
 CLEANUP_TABLE = "gsc_query_cleanup"
 
 
-def months_ago(day: date, months: int) -> date:
-    index = day.year * 12 + day.month - 1 - months
-    return date(index // 12, index % 12 + 1, 1)
-
-
 def _next_month(month: date) -> date:
     return months_ago(month, -1)
-
-
-def _span(first: date, last: date) -> list[date]:
-    """first から last までの日（last が前なら空）。"""
-    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
 
 # --- 1行をそろえる ---------------------------------------------------------------------------
@@ -125,7 +123,7 @@ class GscSync:
         target = connection.target
         assert target
         try:
-            client = await self._client(site, connection)
+            client = await linked_client(self._sessions, self._google_factory, self._allowed_emails, site, connection, RELINK)
         except Exception as e:  # noqa: BLE001 ログに残して、ほかのサイトは続ける
             return [
                 await self._log.write(site, "gsc", table, target=target, started_at=started_at, error=error_text(e))
@@ -138,18 +136,6 @@ class GscSync:
             outcomes.append(await self._clean_queries(site, target, query_run.start, query_run.end))
         outcomes.append(await self._sitemap(site, target, client))
         return outcomes
-
-    async def _client(self, site: Site, connection: Connection) -> GoogleClient:
-        async with self._sessions() as db:
-            user = await db.get(User, connection.user_id) if connection.user_id else None
-        if user is None:
-            raise RuntimeError("紐づけた利用者がいません。サイト設定で Search Console を紐づけ直してください")
-        # 許可リストから外した人・ほかの顧客の人の許可では取らない（API は必ず同じ顧客の人を書くが、念のため）
-        if user.email.lower() not in self._allowed_emails:
-            raise RuntimeError("紐づけた利用者が許可リストにいません。サイト設定で Search Console を紐づけ直してください")
-        if user.tenant_id != site.tenant_id:
-            raise RuntimeError("紐づけた利用者が、このサイトの顧客の人ではありません")
-        return self._google_factory(user)
 
     async def _start(self, site_id: int, model: GscModel, table: str) -> date:
         """取得済みの最終日の3日前。数字のある最終日を使う（直近の確定していない日を取り直すため）。
@@ -169,7 +155,7 @@ class GscSync:
         """取る日（古い順）。ふだんは _start から今日まで。過去分を取るときは、months ヶ月前の月初から
         _start の前の日までのうち、まだ数字の無い日も足す（取得済みの日は取り直さない）。"""
         start = await self._start(site_id, model, table)
-        days = _span(start, self._today)
+        days = span_days(start, self._today)
         if self._months is None:
             return days
         oldest = months_ago(self._today, min(self._months, MAX_MONTHS))
@@ -179,7 +165,7 @@ class GscSync:
                     select(model.date).where(model.site_id == site_id, model.date >= oldest, model.date < start).distinct()
                 )
             )
-        return [d for d in _span(oldest, start - timedelta(days=1)) if d not in have] + days
+        return [d for d in span_days(oldest, start - timedelta(days=1)) if d not in have] + days
 
     async def _table(self, site: Site, target: str, client: GoogleClient, table: str) -> Outcome:
         model, dims = GSC_TABLES[table]
@@ -208,6 +194,7 @@ class GscSync:
                 break
         values = gsc_values(site_id, dims, fetched)
         async with self._sessions() as db:
+            await wait_turn(db, model.__tablename__, site_id, day)
             await db.execute(delete(model).where(model.site_id == site_id, model.date == day))
             for i in range(0, len(values), CHUNK):
                 await db.execute(pg_insert(model), values[i : i + CHUNK])
@@ -215,15 +202,9 @@ class GscSync:
         return len(values)
 
     async def _call(self, client: GoogleClient, target: str, day: date, dims: list[str], start_row: int) -> list[GscRow]:
-        for attempt in range(GSC_RETRIES + 1):
-            async with self._slots:
-                try:
-                    return await client.gsc_search_analytics(target, day, day, dims, start_row, ROW_LIMIT)
-                except GoogleQuotaExceeded:
-                    if attempt == GSC_RETRIES:
-                        raise
-            await asyncio.sleep(GSC_BACKOFF_SECONDS * 2**attempt)
-        raise AssertionError("unreachable")
+        return await with_quota_retries(
+            self._slots, lambda: client.gsc_search_analytics(target, day, day, dims, start_row, ROW_LIMIT)
+        )
 
     async def _clean_queries(self, site: Site, target: str, start: date, end: date) -> Outcome:
         """月の数字が確定した後（翌月8日以降）に、その月の表示回数が10回未満のクエリを、クエリ表から消す。
@@ -293,6 +274,7 @@ class GscSync:
                 raise RuntimeError("Search Console にサイトマップが登録されていません")
             paths = sorted(await sitemap_paths(self._sitemaps, sitemaps, target))
             async with self._sessions() as db:
+                await wait_turn(db, SITEMAP_TABLE, site.id)
                 await db.execute(delete(SitemapUrl).where(SitemapUrl.site_id == site.id))
                 for i in range(0, len(paths), CHUNK):
                     await db.execute(pg_insert(SitemapUrl), [{"site_id": site.id, "path": p} for p in paths[i : i + CHUNK]])

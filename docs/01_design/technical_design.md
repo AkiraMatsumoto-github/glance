@@ -66,7 +66,7 @@ glance/
 │   ├── sites/          # サイト設定（routes.py）、Search Console・Bing・Cloudflare の紐づけ（links.py）、Search Console のサイトの選び方（gsc.py）、顧客のサイトの取り出し（common.py）、デモ（demo.py）
 │   ├── seo/            # SEO の画面の集計（service.py）、応答の形（schemas.py）、期間（periods.py）、デモ（demo.py）
 │   ├── access/         # アクセスの画面。期間（periods.py）と応答の組み立て（build.py）は本物とデモで共通、数は本物（service.py）・デモ（demo.py）が取る。応答の形（schemas.py）、UA の照合と短い名前（bots.py）
-│   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、Cloudflare は cloudflare.py、取得ログは common.py。sitemap.py・values.py）
+│   ├── sync/           # 取り込み（画面を開いたときは auto.py、コマンドは python -m glance.sync。全体は runner.py、Search Console は gsc.py、Bing は bing.py、Cloudflare は cloudflare.py、GA4 は ga4.py、取得ログと取る範囲は common.py、Google の許可とやり直しは google.py。sitemap.py・values.py）
 │   └── db/             # テーブルの定義、接続
 ├── migrations/         # Alembic
 ├── web/                # Next.js（静的書き出し）。app/（ページ）、components/（部品。realtime・seo・access・ga4・sites と共通の部品）、lib/（API・データの取り方・型・書式・指標の計算）
@@ -144,13 +144,15 @@ glance/
 | `POST /api/sync`・`POST /api/sync/refresh`・`GET /api/sync` | 画面を開いたとき・「更新」を押したときの取り込み。`/api/sync` の POST はまだの紐づけがあれば裏で取り込みを始め、`/api/sync/refresh` は頼んだソースの、取り終えていない紐づけ（失敗したままのものなど）を取り込み、GET は様子を聞く。どれも `{"running": [取り込み中のソース]}`（§6.5） |
 | `GET /api/demo/seo` | SEO の画面のデモ用のダミーの数字（§6.3）。ログイン不要 |
 | `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
+| `GET /api/ga4`・`/api/ga4/rows`・`/api/ga4/flows/item` | 取り込んだ GA4 の数字（GA4 の画面。§6.7） |
 | `GET /api/demo/ga4`・`/api/demo/ga4/rows`・`/api/demo/ga4/flows/item` | GA4 の画面のデモ用のダミー（§6.7）。ログイン不要 |
 | `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
 
 - サイトごとに、[data_sources.md](data_sources.md) §5 の6回の呼び出しを行う。全サイト・全呼び出しを並行して行う（非同期のクライアント）。
-- 1サイトの待ち時間の上限は10秒。超えたサイト、失敗したサイトは `status: "error"` にし、ほかのサイトの結果は返す。
+- 1サイトの待ち時間の上限は15秒（2026-11-30 利用者の決定で10秒から伸ばした。手元の実測は1サイト1〜1.5秒）。超えたサイト、失敗したサイトは `status: "error"` にし、ほかのサイトの結果は返す。
+- 時間切れは、API のログ（`journalctl -u glance-api`）に「リアルタイムが時間切れになった」とサイト ID を出す（2026-11-30 利用者の決定。どれくらい起きているかを後から数えるため）。`error`（その他）は、例外の中身ごとログに出す。
 - `minutesAgo` は値のない分を 0 で埋め、30分前から今までの30個にそろえる。
 - 合計は返さない。画面で、選んだサイトを足して出す（[screen_design.md](screen_design.md) §3）。
 - 上位のページは、サイトごとの上位20件だけを返す。全サイトをまとめた上位20件は、画面で選んだサイトに合わせて画面が並べ直す（[screen_design.md](screen_design.md) §3）。
@@ -293,7 +295,7 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 - API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`・`cloudflare`）ごとに、その紐づけ先（`target`）の取得ログが新しいかを見る。Search Console・Bing は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログ（直近の1時間ごとの数を見るため。2026-11-29 利用者の決定）。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに、取り込み中のソース（`{"running": ["gsc", "cloudflare"]}` など。今始めたものも含む）を返す。
   - Search Console・Bing は、1日に何回開いても紐づけごとに1回だけ。Cloudflare は10分に1回まで。失敗した回も数える（同じ失敗で何度も API を呼ばない。Search Console・Bing は翌日、Cloudflare は10分後にやり直す）。
   - 新しく紐づけたもの・紐づけ先を変えたものは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）。
-  - 「更新」を押したときは、画面が `POST /api/sync/refresh`（`{"sources": ["cloudflare"]}` のように、その画面の数字のソース）を呼ぶ。API は、そのソースの紐づけのうち、取り終えていないものを取る（2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝上の期間（今日・10分）に取得ログがあり、どの表も最後の回が成功している。取り終えていれば、同じ数を取り直さない。SEO の画面（Search Console・Bing）とアクセスの画面（Cloudflare）。GA4 の画面も、取り込みを作るときに同じにする（[screen_design.md](screen_design.md) §10）。
+  - 「更新」を押したときは、画面が `POST /api/sync/refresh`（`{"sources": ["cloudflare"]}` のように、その画面の数字のソース）を呼ぶ。API は、そのソースの紐づけのうち、取り終えていないものを取る（2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝Search Console・Bing は1時間以内、Cloudflare は10分以内に取得ログがあり、どの表も最後の回が成功している（Search Console は直近の数字が1日の中でも変わり、新しい日が入る時刻も決まっていないので、1時間たてば取り直す。2026-11-30 利用者の決定）。取り終えていれば、同じ数を取り直さない。SEO の画面（Search Console・Bing）・アクセスの画面（Cloudflare）・GA4 の画面（GA4。Search Console と同じく1時間）。
   - 顧客・ソースごとに、動かす取り込みは1つまで（そのソースが取り込み中なら、重ねて始めない）。ソースどうしは待たない（Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
 - `GET /api/sync` は、その顧客の取り込み中のソース。画面は、取り込み中のあいだ10秒ごとに聞く。SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare の取り込みだけを見て、「取り込み中…」を出し、終わったら数字を読み直す（2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO の画面に出ていた）。
 - 失敗は API のログ（`journalctl -u glance-api`）に「取り込みに失敗」として出し、取得ログにも残す。
@@ -303,23 +305,25 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 **取り込みのコマンド**（手で取りたいとき・表ごとの結果を見たいとき。画面からの取り込みと重ねて動かさない）
 
 ```
-uv run python -m glance.sync                 # 紐づけた全サイトの GSC・Bing・Cloudflare
-uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare も選べる）
+uv run python -m glance.sync                 # 紐づけた全サイトの GSC・Bing・Cloudflare・GA4
+uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare・ga4 も選べる）
 uv run python -m glance.sync --site 1        # サイトを絞る（何度でも）
 uv run python -m glance.sync --months 16     # Search Console の過去分（16ヶ月前の月初から。1〜16）
 ```
 
 - **過去分（`--months N`）**: Search Console は、N ヶ月前の月初から、まだ数字の無い日も取る（取得済みの日は取り直さない。ふだんの「最終日の3日前から今日まで」も一緒に取る）。途中で失敗したら、もう一度打てば欠けた日から取る。Bing は毎回、取れる範囲を全部取るので関係ない。
 
-**取り込みの処理**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`、Cloudflare は `cloudflare.py`。画面を開いたときもコマンドも同じ）
+**取り込みの処理**（`glance/sync/`。全体は `runner.py`、Search Console は `gsc.py`、Bing は `bing.py`、Cloudflare は `cloudflare.py`、GA4 は `ga4.py`。画面を開いたときもコマンドも同じ）
 
-- コマンドは、接続先と鍵を `.env` から読む（API と同じ）。GSC は、紐づけた利用者の更新トークンで呼ぶ。Bing は、紐づけたキーで呼ぶ。Cloudflare は、紐づけたトークンで呼ぶ。
+- コマンドは、接続先と鍵を `.env` から読む（API と同じ）。GSC・GA4 は、紐づけた利用者（GA4 はサイトを追加した人）の更新トークンで呼ぶ（`glance/sync/google.py`）。Bing は、紐づけたキーで呼ぶ。Cloudflare は、紐づけたトークンで呼ぶ。
 - **GSC**: 表（`gsc_site`・`gsc_page`・`gsc_query_page`）ごとに、取得済みの最終日の3日前から今日まで、1日ずつ取る。初めては3ヶ月前の月初から（2026-11-29 利用者の決定。16ヶ月分だと、サイトを足したときの取り込みに数分かかるため）。1日分は消してから入れ直す。1回の取得は2.5万行までで、超える日は続きを取る。途中で失敗したら、その表はそこで止める（次回は取得済みの最終日から続ける。数字が1日もない期間（サイトを始める前など）は、前回までに取り終えた日から続ける）。サイトと表は並べて取るが、Search Console を同時に呼ぶのは3つまでにする（上限は利用者ごとに1分1,200回）。上限に当たったら（429、または 403 の `rateLimitExceeded` など）、15秒・30秒・60秒…と待って5回までやり直す。失敗したときは、API が返したエラーの文を取得ログに残す。
 - **GSC のクエリの整理**: 取り込みの後に、翌月8日を過ぎた月のうち、今回取った月とまだ整理していない月について、その月の表示回数が10回未満のクエリを `gsc_query_page` から消す。整理した月は取得ログ（`gsc_query_cleanup`）に残す。クエリ表の取り込みが途中で失敗した回は整理しない（月の数字がそろっていないため。次回、取り終えてから整理する）。取れる最初の月（16ヶ月前）は、Search Console に月の途中からしか残っておらず月の数字がそろわないので整理しない。
 - **サイトマップ**: GSC の表の後に、Search Console に登録したサイトマップ（`sitemaps.list`）を読み、載っている URL のパスで `sitemap_urls` を入れ替える（`glance/sync/sitemap.py`。索引はたどり、.gz も読む。上限はファイル500・URL 20万・1ファイル50MB）。サイトマップの取得は、サイトに直接 HTTP で行う。サーバーの内側に届かせないため、次のようにする（2026-11-28 コードレビュー・セキュリティレビューの対応）。
   - 紐づけた Search Console のサイトのドメインの外（ほかのサイト）は読まない。ポートは既定（80・443）だけ。転送先も1回ずつ確かめる。
   - つなぐ前に名前解決し、全部の IP が公開のもの（ループバック・プライベート・リンクローカル・予約・マルチキャストでない）ときだけ、確かめた IP にそのままつなぐ（ドメインの持ち主は名前を内側の IP に向けられるため。確かめた後に名前解決の結果を変えられても届かない）。https の証明書は元のホスト名で確かめる。環境変数のプロキシは使わない。
   - XML は木を作らずに先頭から読み、`loc` だけを拾う（壊れた・悪意のある大きなファイルでメモリを使いすぎないため）。実体（DTD の ENTITY）の宣言があれば読まない。登録が無い・読めない・ドメインの中に1つも無いときは失敗として取得ログに残し、前の URL のままにする。
+- **GA4**: 取る日は GSC と同じ（表ごとの取得済みの最終日のうち、いちばん古い日の3日前から今日まで。初めては3ヶ月前の月初から）。1日ずつ、日ごとの表（全体・ページ・オーディエンス・UTM×デバイス・イベント・ユーザー数）を全部 Data API（`runReport`）で取ってから、表ごとに消して入れ直す（表の間で同じ日がそろうように）。1時間ごとの表は、そのうち直近14日の昨日までを、ランディングページなしのセッションとそれ以外に分けて取り、14日より前の行は消す。1回の取得は10万行までで、超える日は `offset` で続きを取る。ランディングページ・ページはパスにそろえて足し合わせ、日ごとに上位300と「(その他)」にまとめる（`(not set)` はいつも残す）。GA4 が行を `(other)` にまとめた日があれば、取得ログの `note` に残す。上限に当たったら GSC と同じく待ってやり直す。紐づけ先（`target`）はプロパティ ID。
+- **同時に動いたときの順番待ち**（`glance/sync/common.py` の `wait_turn`）: 画面を開いたときの取り込みと、手で動かすコマンドが同じ行を同時に消して入れ直すと、行が重なって失敗する（2026-11-30、手元の GA4 で起きた）。消して入れ直す前に、表・サイト・日（Cloudflare は区切りの単位）を鍵にした PostgreSQL の鍵（`pg_advisory_xact_lock`）で順番を待つ。対象は、GSC の日ごとの表とサイトマップ、Cloudflare の区切りの表、GA4 の日ごとの表と1時間ごとの表（2026-12-01 利用者の決定）。Bing は「同じ鍵なら書き換える」形（upsert）なので重ならない。
 - **Bing**: `GetRankAndTrafficStats`・`GetPageStats`・`GetCrawlStats` は日付を選べず、取れる範囲を全部返すので、毎回全部を上書きする（同じ日・週は書き換え）。
 - **Cloudflare**: 1日ごと（ずっと持つ）と1時間ごと（直近48時間だけ持つ）を同じ決まりで取る。取ってある最後の区切りの1つ前から今の区切りまで（初めは32日・48時間）を聞き、聞いた区切りの行を入れ替える。1日ごとは1日ずつ、1時間ごとは24時間ずつまとめて聞く（1回の上限 10,000件まで持つ。上限まで返ったら取得ログの `note` に残す）。Radar のボットの一覧は、前に試してから1日たっていれば取り直す。くわしくは [data_sources.md](data_sources.md) §8。
 - **値のそろえ方**（[database_design.md](database_design.md) §7）: ページは URL をパスに（そろえて同じパスになった行は足し合わせる）、国は3文字を2文字に（分からない国は `(not set)`）、デバイスは小文字、Bing の日付は `/Date(…)/` を日付に。
@@ -331,7 +335,7 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - サイトは、その検索エンジンを紐づけたものだけ（Google は Search Console、Bing は Bing）。
 - `data_until` は取り込んだ数字がある最終日（GSC は `gsc_site`、Bing は `bing_site_daily` の最新の日）。まだ何も取り込んでいなければ `null` で、期間は既定の最終日（GSC は今日の3日前、Bing は前日）で決める。
 - 合計と日ごとは `gsc_site`（Bing は `bing_site_daily`）から。期間の全部の日を並べ、数字のない日は 0 にする。掲載順位は表示回数の重みつき平均。
-- クエリは `gsc_query_page`、ページは `gsc_page`（Bing は `bing_page_weekly`。週の日付が期間に入る週）を足し、サイトごとにクリックの多い順に100件。ページのタイトルは持っていないので `null`（GA4 の取り込みを作るまで。画面はパスを出す）。
+- クエリは `gsc_query_page`、ページは `gsc_page`（Bing は `bing_page_weekly`。週の日付が期間に入る週）を足し、サイトごとにクリックの多い順に100件。ページのタイトルは、GA4 のページの表に同じパスがあるものだけ付ける（`glance/page_titles.py`。最後に出た日のタイトル。末尾の「/」の有無も見る。無ければ `null` で、画面はパスを出す。2026-12-01 利用者の決定）。
 - `compare_clicks`: 比べる期間に、そのサイトの数字が1日もなければ `null`（比べられない）。あれば、無いクエリ・ページは 0。
 - サイトごとに `index`（インデックスの目安）を付ける: `{"sitemap_urls": サイトマップの URL 数 | null（まだ読めていない）, "sitemap_checked_at", "indexed", "pages_shown", "daily"}`。`indexed` は、Google は期間中に imp 1回以上のページのうちサイトマップにあるものの数（サイトマップを読めていなければ `null`）、Bing は `bing_crawl_daily` の期間の中で数字のある最後の日のインデックス数。`pages_shown`（サイトマップに無いものも含めた数）と `daily`（`[{"date", "pages"}]` 日ごとの検索に出たページ数）は Google だけで、Bing は `null`。デモも同じ形。
 - Bing のクロールとインデックスは `bing_crawl_daily` から。期間の全部の日を並べ、数字のない日は `null`（インデックス数は在庫なので 0 にしない）。
@@ -346,15 +350,17 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - `GET /api/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
 - `GET /api/access/sites/{id}`: `{"agents", "pages"}`（多い順に100件まで。IP は取らない）。UA の行は、同じ UA でもボット判定（`verified`）の有無で分け、行の印 `key` で中身を聞く。無いサイトは 404。UA の行の `name` は、UA から作った短い名前（`glance/access/bots.py` の `short_name`）。
 - `GET /api/access/sites/{id}/item?kind=agent|page&value=`: 押した行の中身（`title`・`verified`・`totals`（`requests`・`status_4xx`・`blocked`・`challenged`）・`compare_requests`・`first_seen`・`last_seen`（最初・最後にリクエストのあった区切りの始まり）・`series`・`statuses`（返したステータスの内訳）・`agents`（ページのとき、来た UA）・`pages`（UA のとき、来たページ））。`value` は UA の行の印・ページのパス。その期間に無ければ 404。表の数と中身の数はそろう（デモは、どちらも1時間ごとに丸めて足す）。
-- `GET /api/access/crawlers`: クローラーの表。`{"sites", "crawlers": [{"key", "title", "bots", "totals", "compare_totals", "sites"}]}`（`title` は運営会社の名前、または「一覧に無いボット」）（`compare_totals` は比べる期間の合計。指標ごとに比べるため、全部の数を持つ）。`totals` と `sites[]` は `{"requests", "unverified_requests"（ボット判定の無い分）, "blocked", "challenged"}`。行は運営会社ごと（`key` は運営会社の名前、一覧に無いボットは `other`。UA から運営会社を引くのは Cloudflare Radar のボットの一覧（`glance/access/bots.py`）で、UA に一覧の型が含まれていればそのボット。いくつも合えば長い型を使い、型の中の `[CHROME_VERSION]` のような印は何にでも合う）、`sites` は全サイト（サイトの並び順。来ていなければ 0）。多い順で、一覧に無いボットは最後。人のブラウザと道具（判定も一覧も無いもの）は入れない。
-- `GET /api/access/crawlers/item?key=`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。無ければ 404。表・中身・推移の数はそろう。
+- `GET /api/access/crawlers`: クローラーの表。`{"sites", "crawlers": [{"key", "title", "bots", "sites"}]}`（`title` は運営会社の名前、または「一覧に無いボット」）。`sites[]` は `{"site_id", "requests", "unverified_requests"（ボット判定の無い分）, "blocked", "challenged", "compare"}`（`compare` は比べる期間のそのサイトの同じ形の数。指標ごとに比べるため、全部の数を持つ。比べないときは `null`）。合計と「前と比べて」は返さず、画面が選んだサイトの数を足して出す（2026-11-30 利用者の依頼。初めは全サイトの `totals`・`compare_totals` を返していた）。行は運営会社ごと（`key` は運営会社の名前、一覧に無いボットは `other`。UA から運営会社を引くのは Cloudflare Radar のボットの一覧（`glance/access/bots.py`）で、UA に一覧の型が含まれていればそのボット。いくつも合えば長い型を使い、型の中の `[CHROME_VERSION]` のような印は何にでも合う）、`sites` は全サイト（サイトの並び順。来ていなければ 0）。全サイトのリクエストの多い順で、一覧に無いボットは最後。人のブラウザと道具（判定も一覧も無いもの）は入れない。
+- `GET /api/access/crawlers/item?key=&sites=1&sites=2`: クローラーの行を押したときの中身（`totals`・`compare_requests`・`bucket`・`sites`（サイトごとの `series`・`compare_series`。サイト×クローラーの時間ごとの推移）・`statuses`・`agents`）。`sites` は画面で選んだサイト（1つ以上。省くと 422）で、中身はどれもそのサイトだけで作る（表の行の、選んだサイトの数とそろえるため。2026-11-30 利用者の依頼）。紐づけていないサイト・ほかの顧客のサイトが入っていれば、クローラーが無いときと同じく 404。表・中身・推移の数はそろう。
 - デモは、Radar の一覧から使う分だけを写した `glance/access/radar_bots_demo.py` を使う（Cloudflare に触れないため）。本物は、取り込みで1日1回 Radar から取って `radar_bots` に置いた一覧を使う（[data_sources.md](data_sources.md) §8）。
 - ダミーは、サイトと時刻（1時間ごと）から決まる。期間は今からさかのぼるので、仕込んだ場面（[screen_design.md](screen_design.md) §9）はいつ開いても期間に入る。
 
-### 6.7 GA4 のデモ（`GET /api/demo/ga4…`）
+### 6.7 GA4（`GET /api/ga4…`）とデモ（`GET /api/demo/ga4…`）
 
-`glance/ga4/`（型は `schemas.py`、応答の組み立ては `build.py`（本物とデモで共通）、ダミーの数は `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §10、表は [database_design.md](database_design.md) §3。
-いまはデモだけ（2026-11-30 利用者の決定。画面の見た目を先に決め、取り込みと本物の API はその後に作る）。本物も同じ形で返し、数をどこから取るかだけを変える。
+`glance/ga4/`（型は `schemas.py`、応答の組み立ては `build.py`（本物とデモで共通）、本物の数は `service.py`、ダミーの数は `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §10、表は [database_design.md](database_design.md) §3。
+画面の見た目をデモで先に決め、そのあと取り込みと本物の API を作った（2026-11-30〜12-01 利用者の決定）。本物とデモは同じ形で返し、数をどこから取るかだけが違う（下は、デモのパスで書く。本物は `/api/ga4…`）。
+
+- **本物**はログインが要り、取り込んだ表から作る（その場で GA4 は呼ばない）。サイトは、GA4 を紐づけた自分の顧客のサイト（サイトの並び順）。`data_until` は取り込んだ最終日（今日は途中なので昨日まで。まだ何も無ければ `null`）。言語のフィルターは、期間に出てくる言語から `language_matches` で選んで絞る。数のもとの表: カード・推移（日ごと）・ランディングページは全体の表、ユーザーはユーザー数の表、推移（1時間ごと）は1時間ごとの表、チャネル・デバイス・新規/リピーター・国はオーディエンスの表、参照元/メディアは UTM×デバイスの表、閲覧ページはページの表、イベントはイベントの表。ページのタイトルは、ページの表で最後に出た日のタイトル（ランディングページは末尾の「/」が無いことがあるので、「/」つきのパスでも探す）。
 
 - 引数はどれも `period`・`compare`・`start`・`end`（§6.3 と同じ。`glance/periods.py`）と、`language`・`exclude_no_landing`。
   - `language`（言語のフィルター。既定 `japanese`）: `all`（すべて）・`japanese`（日本語）・`not_japanese`（日本語以外）か、GA4 の言語の名前（`English` など。その言語だけ）。カード・推移・チャネル・内訳・表の全部に効く（`build.py` の `language_matches`）。
@@ -363,15 +369,16 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
   - `sites[]`: `{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}`。`totals`（カード）は `{"page_views", "sessions", "engagement_seconds", "users"}`（ユーザーは延べ。`engagement_seconds` はエンゲージメント時間の合計（秒）。PV/セッション・滞在時間は画面で割って出す）、`series`（推移）は区切り（`time`。日本時間）ごとの、ユーザーを除いた同じ形。比べる期間は、何番目の区切りかでそろえる。
   - `bucket=hour` は、期間も比べる期間も `hourly_from`（1時間ごとの数字がある最初の日。`data_until` の13日前。1時間ごとの表は直近14日だけ持つ）から後のときだけ。外れたら 400（`invalid_period`）。
   - `languages`: 言語のフィルターで1つ選べる言語（期間のセッションの多い順）。
-  - `channels[]`・`source_medium[]`（流入の表）: `{"key", "totals", "compare_totals", "sites"}`。`key` はチャネル・参照元/メディア（GA4 の値のまま）。`totals`・`sites[]` は `{"page_views", "sessions", "engagement_seconds"}`（推移の区切りと同じ形）。セッションの多い順に100件まで、`sites` は全サイト（サイトの並び順。来ていなければ 0）。
+  - `channels[]`・`source_medium[]`（流入の表）: `{"key", "sites"}`。`key` はチャネル・参照元/メディア（GA4 の値のまま）。`sites[]` は `{"site_id", "page_views", "sessions", "engagement_seconds", "compare"}`（推移の区切りと同じ形。`compare` は比べる期間のそのサイトの同じ形の数で、比べないときは `null`）。`sites` は全サイト（サイトの並び順。来ていなければ 0）。合計と「前と比べて」は返さず、画面が選んだサイトの数を足して出す（2026-11-30 利用者の依頼。初めは全サイトの `totals`・`compare_totals` を返していた）。行は、サイトごとのセッションの多い順に100件までを合わせたもので（どのサイトだけを選んでも、そのサイトの上位が欠けない）、全サイトのセッションの多い順に並べる。
   - `shares[]`: サイトごとの `{"site_id", "device", "new_vs_returning"}`（割合の帯）。どれも `[{"key", "sessions"}]`（多い順。`key` は GA4 の値のまま）。
 - `GET /api/demo/ga4/rows?kind=landing|page|country|event&site=`: `{"kind", "rows": [{"site_id", "key", "title", "value", "compare_value", "page_views", "engagement_seconds"}]}`。
   - `site` を省くと全サイト。無いサイトは 404。
   - `value` は、ランディングページ・国はセッション、閲覧ページは PV、イベントは回数。`page_views`・`engagement_seconds` はランディングページ・国だけ（ほかは `null`）。`key` はパス・国のコード（`JP` など。名前は画面で付ける）・イベント名。`title` はページのタイトル。
   - 多い順に100件と、取り込みで上位300に入らなかった分を全サイトで足した `(その他)` の1行（`site_id` は `null`）。`compare_value` は、比べないとき `null`、比べる期間に無ければ 0。
-- `GET /api/demo/ga4/flows/item?kind=channel|source_medium&key=&bucket=day|hour`: チャネル・参照元/メディアの行を押したときの中身。`{"bucket", "totals", "compare_totals", "sites": [{"site_id", "name", "series", "compare_series"}], "landing"}`。
-  - `totals` は流入の表の行と同じ形（全サイトの合計）。`series` は区切りごとの `{"time", "sessions"}`（区切りの決まりは `GET /api/demo/ga4` と同じ）。
-  - `landing` は、そこから入ったランディングページ（全サイト。`/rows?kind=landing` の行と同じ形）。
+- `GET /api/demo/ga4/flows/item?kind=channel|source_medium&key=&sites=1&sites=2&bucket=day|hour`: チャネル・参照元/メディアの行を押したときの中身。`{"bucket", "totals", "compare_totals", "sites": [{"site_id", "name", "series", "compare_series"}], "landing"}`。
+  - `sites` は画面で選んだサイト（1つ以上。省くと 422）で、中身はどれもそのサイトだけで作る（表の行の、選んだサイトの数とそろえるため。2026-11-30 利用者の依頼）。無いサイトが入っていれば 404。
+  - `totals` は選んだサイトの合計（`{"page_views", "sessions", "engagement_seconds"}`）。`series` は区切りごとの `{"time", "sessions"}`（区切りの決まりは `GET /api/demo/ga4` と同じ）。
+  - `landing` は、そこから入ったランディングページ（選んだサイト。`/rows?kind=landing` の行と同じ形）。
   - 期間にセッションが無ければ 404。
 - デモの数は、サイト・日付から決まる（同じ条件なら同じ数）。言語のフィルターと「ランディングページなしを除く」は、言語・ランディングページなしの割合で数を減らして表す。`data_until` は前日。
 

@@ -20,6 +20,7 @@ from glance.google.fake import FakeGoogleClient
 from glance.google.client import GoogleClient
 from glance.jst import JST
 from glance.main import create_app
+from glance.sync import ga4 as ga4_sync
 from glance.sync.runner import Syncer
 from glance.sync.sitemap import FakeSitemapFetcher
 
@@ -95,6 +96,12 @@ def make_settings(database_url: str, **overrides: object) -> Settings:
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+@pytest.fixture(autouse=True)
+def short_ga4_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストでは、GA4 の初めの取り込みを今月の月初からにする（本物は3ヶ月前の月初から。サイトを足すたびに取り込むので、テストを軽くする）。"""
+    monkeypatch.setattr(ga4_sync, "FIRST_MONTHS", 0)
 
 
 @pytest.fixture

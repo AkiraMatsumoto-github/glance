@@ -39,9 +39,16 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     throw new ApiError(401, data.code ?? "unauthenticated", data.message ?? "");
   }
   if (!response.ok) {
-    throw new ApiError(response.status, data.code ?? "error", data.message || "エラーが起きました");
+    // 理由の文が無いのは、API 自体が失敗したとき（処理の途中の例外・API が止まっている・中継の時間切れなど）
+    const fallback = `サーバーでエラーが起きました（${response.status}）。時間をおいてもう一度試してください。`;
+    throw new ApiError(response.status, data.code ?? "error", data.message || fallback);
   }
   return data as T;
+}
+
+// 画面で選んだサイトを、問い合わせ（sites=1&sites=2）にする。行を押したときの中身を、表と同じサイトの数で出させるため
+export function sitesQuery(sites: { site_id: number }[]): string {
+  return sites.map((s) => `sites=${s.site_id}`).join("&");
 }
 
 export function errorMessage(error: unknown): string {

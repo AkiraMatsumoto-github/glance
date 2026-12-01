@@ -8,6 +8,11 @@ def _idle(page: Page) -> None:
     expect(page.get_by_text("取得中…")).to_have_count(0, timeout=20_000)
 
 
+def _site_card(page: Page, name: str) -> Locator:
+    """サイトのカード。カードのどこを押しても切り替わるよう、チェックボックスはカードを覆う label の下にあるので、label を押す。"""
+    return page.locator("label").filter(has=page.get_by_role("checkbox", name=name))
+
+
 def test_demo_screens(page: Page, base_url: str) -> None:
     # ログインせずに見られる。数字はダミー
     page.goto(f"{base_url}/login")
@@ -38,6 +43,18 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_role("cell", name="Googlebot-Image/1.0")).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
+    # 上のカードで外したサイトは、クローラーの表の列と合計、押したときの中身から外れる（2026-11-30 利用者の依頼）
+    expect(crawlers.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
+    _site_card(page, "デモサイト A").click()
+    expect(crawlers.get_by_role("columnheader", name="デモサイト A")).to_have_count(0)
+    crawlers.get_by_role("row").filter(has_text="GoogleBot").click()
+    expect(dialog.get_by_role("heading", name="サイトごとの推移（1時間ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_text("デモサイト B").first).to_be_visible()
+    expect(dialog.get_by_text("デモサイト A")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    _site_card(page, "デモサイト A").click()
+    expect(crawlers.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
     # UA の行のどこを押しても開く（名前ではなく、回数のセルを押す）。返したステータスの内訳が出る
     ua = page.locator("section").filter(has=page.get_by_role("heading", name="UA", exact=True))
     ua.get_by_role("row").filter(has_text="Chrome 145 / Windows").first.get_by_role("cell").nth(3).click()
@@ -64,6 +81,12 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     assert headings[-3:] == ["ページ", "国", "イベント"]
     channels = page.locator("section").filter(has=page.get_by_role("heading", name="チャネル"))
     expect(channels.get_by_role("cell", name="Organic Search")).to_be_visible()
+    # 上のカードで外したサイトは、チャネルの表の列と合計から外れる（2026-11-30 利用者の依頼）
+    expect(channels.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
+    _site_card(page, "デモサイト A").click()
+    expect(channels.get_by_role("columnheader", name="デモサイト A")).to_have_count(0)
+    _site_card(page, "デモサイト A").click()
+    expect(channels.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
     # チャネル・参照元/メディアの行を押すと、サイトごとの推移と、そこから入ったランディングページが出る
     channels.get_by_role("row").filter(has_text="Organic Search").get_by_role("cell").nth(3).click()
     dialog = page.get_by_role("dialog")

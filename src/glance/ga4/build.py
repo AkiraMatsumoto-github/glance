@@ -54,6 +54,16 @@ def ranges(
     return current, resolve_compare(compare, period, current)
 
 
+def default_data_until(today: date) -> date:
+    """数字がある最終日の既定（前日。今日は途中なので、期間には入れない）。デモはいつもこれ。"""
+    return today - timedelta(days=1)
+
+
+def data_until(latest: date | None, today: date) -> date | None:
+    """取り込んだ数字がある最終日（今日の数字は途中なので、昨日まで）。まだ何も無ければ None。"""
+    return None if latest is None else min(latest, default_data_until(today))
+
+
 def hourly_from(data_until: date) -> date:
     """1時間ごとの数字がある最初の日（1時間ごとの表は、直近 HOURLY_DAYS 日だけ持つ）。"""
     return data_until - timedelta(days=HOURLY_DAYS - 1)
@@ -79,7 +89,8 @@ def overview(
     current: Range,
     before: Range | None,
     bucket: Bucket,
-    data_until: date,
+    data_until: date | None,
+    today: date,
     languages: list[str],
     sites: list[Ga4Site],
     channels: list[FlowRow],
@@ -91,7 +102,7 @@ def overview(
         compare=Span.of(before) if before else None,
         bucket=bucket,
         data_until=data_until,
-        hourly_from=hourly_from(data_until),
+        hourly_from=hourly_from(data_until or default_data_until(today)),
         languages=languages,
         sites=sites,
         channels=channels,
@@ -121,25 +132,30 @@ def flow_rows(
     now: Mapping[int, Mapping[str, Ga4Counts]],
     before: Mapping[int, Mapping[str, Ga4Counts]] | None,
 ) -> list[FlowRow]:
-    """チャネル・参照元/メディア × サイトの表。行は期間に来たものを、全サイトのセッションの多い順に TOP 件まで。
+    """チャネル・参照元/メディア × サイトの表。行は、サイトごとのセッションの多い順に TOP 件までを合わせたもので、
+    全サイトのセッションの多い順に並べる。合計と「前と比べて」は返さず、画面が選んだサイトの数を足して出す
+    （2026-11-30 利用者の依頼で、表をカードの選択と連動させた。初めは全サイトの合計の上位 TOP 件で、小さいサイトだけを選ぶと行が欠けた）。
     サイトは site_ids の並び。now・before は、サイトごとの、行の名前ごとの数。"""
-    empty = Ga4Counts()
-    keys = dict.fromkeys(k for sid in site_ids for k in now.get(sid, {}))
-    rows = []
-    for key in keys:
-        counts = {sid: now.get(sid, {}).get(key, empty) for sid in site_ids}
-        rows.append(
-            FlowRow(
-                key=key,
-                totals=_sum_counts(counts.values()),
-                compare_totals=_sum_counts(before.get(sid, {}).get(key, empty) for sid in site_ids) if before else None,
-                sites=[
-                    SiteCounts(site_id=sid, sessions=c.sessions, page_views=c.page_views, engagement_seconds=c.engagement_seconds)
-                    for sid, c in counts.items()
-                ],
-            )
+    keys = dict.fromkeys(
+        key
+        for sid in site_ids
+        for key, _ in sorted(now.get(sid, {}).items(), key=lambda item: (-item[1].sessions, item[0]))[:TOP]
+    )
+    rows = [
+        FlowRow(
+            key=key,
+            sites=[
+                SiteCounts(
+                    site_id=sid,
+                    **now.get(sid, {}).get(key, Ga4Counts()).model_dump(),
+                    compare=before.get(sid, {}).get(key, Ga4Counts()) if before is not None else None,
+                )
+                for sid in site_ids
+            ],
         )
-    return sorted(rows, key=lambda r: (-r.totals.sessions, r.key))[:TOP]
+        for key in keys
+    ]
+    return sorted(rows, key=lambda r: (-sum(s.sessions for s in r.sites), r.key))
 
 
 # --- 割合の帯 ----------------------------------------------------------------------------------

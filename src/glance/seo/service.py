@@ -3,7 +3,8 @@
 応答の形（glance/seo/schemas.py）はデモ（glance/seo/demo.py）と同じ。違いは次のとおり。
 - サイトは、その検索エンジン（Search Console か Bing）を紐づけたものだけ。
 - data_until は、取り込んだ数字がある最終日。まだ何も取り込んでいなければ null（期間は既定の最終日で決める）。
-- ページのタイトルは持っていない（GA4 の取り込みを作るまで null。画面はパスを出す）。
+- ページのタイトルは、GA4 のページの表に同じパスがあるものだけ付ける（glance/page_titles.py。無ければ null で、画面はパスを出す。
+  2026-12-01 利用者の決定）。
 - 比べる期間に、そのサイトの数字が1日もなければ compare_clicks は null。あれば、無いクエリ・ページは 0。
 - index（インデックスの目安）。サイトマップの URL 数と、Google は期間中に検索に出たページ（imp 1回以上）、Bing はインデックス数。
 """
@@ -27,6 +28,7 @@ from glance.db.models import (
     SitemapUrl,
     SyncRun,
 )
+from glance.page_titles import page_titles
 from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period
 from glance.report import TOP, Span
 from glance.seo.periods import Engine, default_data_until
@@ -137,6 +139,8 @@ async def _ranking(
         names = [row[0] for row in top]
         found = await db.execute(select(key, clicks).where(in_range(previous), key.in_(names)).group_by(key))
         before = {name: int(value) for name, value in found}
+    # ページのタイトルは、GA4 のページの表に同じパスがあるものだけ付ける（無ければ null。画面はパスを出す）
+    titles = await page_titles(db, [site_id], {row[0] for row in top}) if kind == "page" else {}
     result: list[SeoQuery | SeoPage] = []
     for name, c, i, w, n in top:
         metrics: dict[str, Any] = {
@@ -145,7 +149,10 @@ async def _ranking(
             "position": _position(float(w) if w is not None else None, int(n or 0)),
             "compare_clicks": before.get(name, 0) if compared else None,
         }
-        result.append(SeoQuery(query=name, **metrics) if kind == "query" else SeoPage(title=None, path=name, **metrics))
+        if kind == "query":
+            result.append(SeoQuery(query=name, **metrics))
+        else:
+            result.append(SeoPage(title=titles.get((site_id, name)), path=name, **metrics))
     return result
 
 

@@ -43,7 +43,7 @@ export function SeoView({ endpoint }: { endpoint: string }) {
           loading={loading}
           syncing={sync.running}
           onReload={() => {
-            // 貯めた数を読み直し、取り終えていない Search Console・Bing の取り込みも頼む（失敗したままのものなど）
+            // 貯めた数を読み直し、取り終えていない Search Console・Bing の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
             reload();
             sync.refresh();
           }}

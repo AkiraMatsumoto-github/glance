@@ -16,6 +16,9 @@ from glance.google.client import (
     BreakdownDimension,
     BreakdownRow,
     EventRow,
+    Ga4Match,
+    Ga4Report,
+    Ga4ReportRow,
     GooglePermissionDenied,
     GscRow,
     MinuteRow,
@@ -170,6 +173,22 @@ class FakeGoogleClient:
         rows = [row for day in range((end - start).days + 1) for row in _fake_gsc_rows(site_url, start.toordinal() + day, dimensions)]
         return rows[start_row : start_row + row_limit]
 
+    async def ga4_report(
+        self,
+        property_id: str,
+        day: date,
+        dimensions: list[str],
+        metrics: list[str],
+        match: Ga4Match | None,
+        offset: int,
+        limit: int,
+    ) -> Ga4Report:
+        # 1日分の決まった数字。軸の値の組み合わせを、軸の数だけ作る（GSC のダミーと同じ考え方）。絞り込みは、数字を変えて表す
+        await self._wait()
+        self._property(property_id)
+        rows = _fake_ga4_rows(f"{property_id}:{match}", day, dimensions, metrics)
+        return Ga4Report(rows=rows[offset : offset + limit], row_count=len(rows), other_row=False)
+
     def _minutes(self, property_id: str) -> list[MinuteRow]:
         _, rate = self._property(property_id)
         now_minute = int(self._clock() // 60)
@@ -303,4 +322,36 @@ def _fake_gsc_rows(site_url: str, ordinal: int, dimensions: list[str]) -> list[G
         rng = random.Random(f"{site_url}:{'|'.join(keys)}")
         impressions = rng.randint(5, 400)
         rows.append(GscRow(keys=keys, clicks=rng.randint(0, impressions // 8), impressions=impressions, position=round(rng.uniform(1, 30), 1)))
+    return rows
+
+
+# GA4 の軸のダミーの値（取り込みで、そろえ方・上位でまとめる処理を通せる形にする。ランディングページはクエリ文字列つきも混ぜる）
+_GA4_VALUES = {
+    "sessionDefaultChannelGroup": ["Organic Search", "Direct"],
+    "deviceCategory": ["mobile", "desktop"],
+    "newVsReturning": ["new", "returning"],
+    "countryId": ["JP", "US"],
+    "sessionSource": ["google", "(direct)"],
+    "sessionMedium": ["organic"],
+    "sessionCampaignName": ["(organic)"],
+    "sessionManualTerm": ["(not set)"],
+    "sessionManualAdContent": ["(not set)"],
+    "eventName": ["page_view", "scroll"],
+    "language": ["Japanese", "English"],
+    "landingPage": ["/", "/glossary/wms/", "/glossary/wms/?utm_source=x", "/news/2024-problem/", "/tools/%E5%80%89%E5%BA%AB/", "(not set)"],
+    "pagePath": ["/", "/glossary/wms/", "/news/2024-problem/", "/tools/%E5%80%89%E5%BA%AB/"],
+    "pageTitle": ["WMS とは | ダミー", "2024年問題 | ダミー"],
+}
+
+
+def _fake_ga4_rows(seed: str, day: date, dimensions: list[str], metrics: list[str]) -> list[Ga4ReportRow]:
+    combos: list[list[str]] = [[]]
+    for dim in dimensions:
+        # 1時間ごと（dateHour）は、その日の24時間
+        values = [day.strftime("%Y%m%d") + f"{h:02d}" for h in range(24)] if dim == "dateHour" else _GA4_VALUES[dim]
+        combos = [combo + [value] for combo in combos for value in values]
+    rows = []
+    for dims in combos:
+        rng = random.Random(f"{seed}:{day.isoformat()}:{'|'.join(dims)}")
+        rows.append(Ga4ReportRow(dims=dims, metrics=[float(rng.randint(0, 50)) for _ in metrics]))
     return rows

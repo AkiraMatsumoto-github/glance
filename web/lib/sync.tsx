@@ -16,7 +16,7 @@ type SyncState = {
   refresh: (sources: SyncSource[]) => void; // 「更新」を押したとき。そのソースの、取り終えていない紐づけ（失敗したままのものなど）を取る
 };
 
-const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0 };
+const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0, ga4: 0 };
 
 // ログイン後の画面の外（デモ）では、いつも「動いていない」。頼んでも何もしない
 const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined, refresh: () => undefined });

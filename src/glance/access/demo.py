@@ -41,6 +41,7 @@ from glance.access.schemas import (
 )
 from glance.demo_data import DIURNAL
 from glance.google.fake import DEMO_SITES
+from glance.ids import selected_sites
 
 
 @dataclass(frozen=True)
@@ -472,22 +473,22 @@ def demo_access_item(
 # --- クローラー（UA を Radar のボットの一覧で運営会社にまとめたもの）-------------------------------------------
 
 
-def _crawler_groups(w: Window, now: datetime) -> dict[str, list[CrawlerMember]]:
-    return build.crawler_groups((a for s in SITES for a in _agent_counts(s, w, now)), demo_matcher())
+def _crawler_groups(sites: list[DemoSite], w: Window, now: datetime) -> dict[str, list[CrawlerMember]]:
+    return build.crawler_groups((a for s in sites for a in _agent_counts(s, w, now)), demo_matcher())
 
 
 def demo_access_crawlers(period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessCrawlers:
     w, before = windows(period, compare, now)
-    return build.crawlers(SITE_REFS, _crawler_groups(w, now), _crawler_groups(before, now) if before else None)
+    return build.crawlers(SITE_REFS, _crawler_groups(SITES, w, now), _crawler_groups(SITES, before, now) if before else None)
 
 
-def _crawler_series(w: Window, members: list[CrawlerMember], now: datetime) -> dict[int, list[ItemPoint]]:
+def _crawler_series(sites: list[DemoSite], w: Window, members: list[CrawlerMember], now: datetime) -> dict[int, list[ItemPoint]]:
     """サイト×クローラーの推移（UA の行と同じく、1時間ごとに丸めて足す）。"""
     keys = {m.agent.key for m in members}
     hours = _hours(w)
     hour_set = set(hours)
     series = {}
-    for site in SITES:
+    for site in sites:
         per_hour: dict[datetime, int] = defaultdict(int)
         for agent in AGENTS:
             if agent.key in keys and agent.share:
@@ -502,19 +503,25 @@ def _crawler_series(w: Window, members: list[CrawlerMember], now: datetime) -> d
     return series
 
 
-def demo_access_crawler(key: str, period: AccessPeriod, compare: AccessCompare, now: datetime) -> CrawlerItem | None:
+def demo_access_crawler(
+    key: str, site_ids: list[int], period: AccessPeriod, compare: AccessCompare, now: datetime
+) -> CrawlerItem | None:
+    """クローラーの行の中身。画面で選んだサイト（site_ids）だけで作る（本物と同じ。glance/access/service.py）。"""
     w, before = windows(period, compare, now)
-    every = _crawler_groups(w, now).get(key)
+    sites, refs = selected_sites(SITES, site_ids), selected_sites(SITE_REFS, site_ids)
+    if sites is None or refs is None:
+        return None
+    every = _crawler_groups(sites, w, now).get(key)
     if not every:
         return None
-    then = _crawler_groups(before, now).get(key, []) if before else None
+    then = _crawler_groups(sites, before, now).get(key, []) if before else None
     return build.crawler(
         key,
         w,
-        SITE_REFS,
+        refs,
         every,
         then,
         [row for m in every for row in _status_rows(m.agent)],
-        _crawler_series(w, every, now),
-        _crawler_series(before, then, now) if before is not None and then is not None else None,
+        _crawler_series(sites, w, every, now),
+        _crawler_series(sites, before, then, now) if before is not None and then is not None else None,
     )

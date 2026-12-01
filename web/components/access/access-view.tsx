@@ -44,7 +44,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
   const siteUrl = siteId === null ? null : `${endpoint}/sites/${siteId}`;
   const detail = useCachedData<AccessSiteDetail>(siteUrl && `${siteUrl}?${query}`, lastDetails, refresh);
   const [openItem, setOpenItem] = useState<OpenItem | null>(null);
-  // クローラー（運営会社ごと×全サイト）と、押したクローラーの行
+  // クローラー（運営会社ごと×全サイト。表と押したときの中身は、選んだサイトだけで出す）と、押したクローラーの行
   const crawlers = useCachedData<AccessCrawlers>(`${endpoint}/crawlers?${query}`, lastCrawlers, refresh);
   const [openCrawler, setOpenCrawler] = useState<string | null>(null);
 
@@ -106,7 +106,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
             <AccessChart data={data} sites={selected} colors={colors} showTotal={showTotal} />
 
             {crawlers.data && (
-              <CrawlerTable data={crawlers.data} colors={colors} hasCompare={hasCompare} onOpen={setOpenCrawler} />
+              <CrawlerTable data={crawlers.data} sites={selected} colors={colors} hasCompare={hasCompare} onOpen={setOpenCrawler} />
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -131,7 +131,14 @@ export function AccessView({ endpoint }: { endpoint: string }) {
           </div>
         )}
 
-        <CrawlerDialog endpoint={endpoint} query={query} open={openCrawler} colors={colors} onClose={() => setOpenCrawler(null)} />
+        <CrawlerDialog
+          endpoint={endpoint}
+          query={query}
+          sites={selected}
+          open={openCrawler}
+          colors={colors}
+          onClose={() => setOpenCrawler(null)}
+        />
 
         {siteUrl && (
           <ItemDialog

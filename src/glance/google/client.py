@@ -92,6 +92,31 @@ class GscRow:
 
 
 @dataclass(frozen=True)
+class Ga4ReportRow:
+    """GA4 の日ごとの数（runReport）の1行。dims・metrics は、頼んだ軸・指標の順の値（指標は GA4 が返す数のまま）。"""
+
+    dims: list[str]
+    metrics: list[float]
+
+
+@dataclass(frozen=True)
+class Ga4Match:
+    """GA4 の絞り込み（軸の値が value と同じ行。negate なら、それ以外の行）。1時間ごとの表で、ランディングページなしのセッションと
+    それ以外を分けて取るのに使う（data_sources.md §2.1）。"""
+
+    dimension: str
+    value: str
+    negate: bool
+
+
+@dataclass(frozen=True)
+class Ga4Report:
+    rows: list[Ga4ReportRow]
+    row_count: int  # 全部の行の数（offset・limit で続きを取る）
+    other_row: bool  # GA4 が一部の行を (other) にまとめた（dataLossFromOtherRow。data_sources.md §2）
+
+
+@dataclass(frozen=True)
 class EventRow:
     name: str  # イベント名（page_view、独自のイベントなど）
     event_count: int
@@ -127,6 +152,19 @@ class GoogleClient(Protocol):
         self, site_url: str, start: date, end: date, dimensions: list[str], start_row: int, row_limit: int
     ) -> list[GscRow]:
         """検索パフォーマンス（searchAnalytics.query。検索タイプは web、確定データのみ。data_sources.md §3）。"""
+        ...
+
+    async def ga4_report(
+        self,
+        property_id: str,
+        day: date,
+        dimensions: list[str],
+        metrics: list[str],
+        match: Ga4Match | None,
+        offset: int,
+        limit: int,
+    ) -> Ga4Report:
+        """1日分の数（Data API の runReport。data_sources.md §2）。match で絞る。行の並びは決まっていないので、続きは offset で取る。"""
         ...
 
     async def realtime_totals(self, property_id: str) -> Totals:

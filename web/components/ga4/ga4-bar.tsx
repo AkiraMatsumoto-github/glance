@@ -28,12 +28,14 @@ export function Ga4Bar({
   onChange,
   data,
   loading,
+  syncing,
   onReload,
 }: {
   filter: Ga4Filter;
   onChange: (next: Partial<Ga4Filter>) => void;
   data: Ga4 | null;
   loading: boolean;
+  syncing: boolean; // GA4 の取り込みが動いているか（デモでは出さない）
   onReload: () => void;
 }) {
   // 選んでいる言語が、いまの期間に来た言語に無くても選択肢に残す（数字は 0 になる）
@@ -45,6 +47,7 @@ export function Ga4Bar({
       onChange={onChange}
       data={data}
       loading={loading}
+      syncing={syncing}
       onReload={onReload}
       trailing={
         <>

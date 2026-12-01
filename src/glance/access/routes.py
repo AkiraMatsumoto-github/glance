@@ -4,7 +4,7 @@
     GET /api/access/sites/{site_id}            1つのサイトの表（UA・ページ）
     GET /api/access/sites/{site_id}/item       表の行を押したときの中身（kind=agent|page、value=UA の行の印・パス）
     GET /api/access/crawlers                   クローラーの表（運営会社ごと×全サイト）
-    GET /api/access/crawlers/item              クローラーの行を押したときの中身（key=行の印。サイトごとの推移）
+    GET /api/access/crawlers/item              クローラーの行を押したときの中身（key=行の印、sites=画面で選んだサイト。サイトごとの推移）
 
 どれも period（last_24_hours・last_7_days・last_30_days）と compare（previous_period・none）を受ける。
 本物はログインが要り、取り込んで貯めた数から作る（glance/access/service.py）。Cloudflare はここでは呼ばない。
@@ -30,7 +30,7 @@ from glance.access.schemas import (
 from glance.access.service import access_crawler, access_crawlers, access_item, access_overview, access_site
 from glance.auth.deps import CurrentUser, Db
 from glance.errors import AppError, site_not_found
-from glance.ids import IdPath
+from glance.ids import IdPath, SitesQuery
 from glance.jst import JST
 from glance.query import ShortText
 
@@ -96,12 +96,13 @@ async def real_crawlers(
 @router.get("/access/crawlers/item")
 async def real_crawler(
     key: ShortText,
+    sites: SitesQuery,
     db: Db,
     user: CurrentUser,
     period: AccessPeriod = "last_24_hours",
     compare: AccessCompare = "previous_period",
 ) -> CrawlerItem:
-    found = await access_crawler(db, user.tenant_id, key, period, compare, _now())
+    found = await access_crawler(db, user.tenant_id, key, sites, period, compare, _now())
     if found is None:
         raise AppError(404, "not_found", CRAWLER_NOT_FOUND)
     return found
@@ -145,10 +146,11 @@ async def crawlers(period: AccessPeriod = "last_24_hours", compare: AccessCompar
 @router.get("/demo/access/crawlers/item")
 async def crawler(
     key: ShortText,
+    sites: SitesQuery,
     period: AccessPeriod = "last_24_hours",
     compare: AccessCompare = "previous_period",
 ) -> CrawlerItem:
-    found = demo_access_crawler(key, period, compare, _now())
+    found = demo_access_crawler(key, sites, period, compare, _now())
     if found is None:
         raise AppError(404, "not_found", CRAWLER_NOT_FOUND)
     return found

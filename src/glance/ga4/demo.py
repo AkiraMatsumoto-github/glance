@@ -9,7 +9,7 @@ import random
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from glance.demo_data import DIURNAL, demo_pages
 from glance.ga4 import build
@@ -32,6 +32,7 @@ from glance.ga4.schemas import (
     SiteShares,
 )
 from glance.google.fake import DEMO_SITES
+from glance.ids import selected_sites
 from glance.periods import CompareName, PeriodName, Range
 from glance.report import Bucket
 
@@ -97,11 +98,6 @@ EVENTS = [  # イベント名と、セッションあたりの回数
 PAGE_PAGES = (1.0, 1.8)  # ランディングページごとの、セッションあたりの PV の幅
 PAGE_SECONDS = (20, 130)  # ランディングページごとの、セッションあたりのエンゲージメント時間（秒）の幅
 GROWTH = (0.85, 1.15)  # 行ごと・期間ごとの増え方の幅（増えた順で並べ替えると順番が変わるように）
-
-
-def data_until(today: date) -> date:
-    """数字がある最終日（前日。今日は途中なので、期間の既定には入れない）。"""
-    return today - timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -281,14 +277,15 @@ def demo_ga4(
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    current, before = build.ranges(period, compare, data_until(today), start, end)
-    build.check_bucket(bucket, data_until(today), current, before)
+    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
+    build.check_bucket(bucket, build.default_data_until(today), current, before)
     f = Filter(language, exclude_no_landing)
     return build.overview(
         current,
         before,
         bucket,
-        data_until(today),
+        build.default_data_until(today),
+        today,
         [name for name, _ in LANGUAGES],
         [_site(s, current, before, bucket, f) for s in SITES],
         _flow_rows(current, before, f, FLOW_SETS["channel"]),
@@ -395,7 +392,7 @@ def demo_ga4_rows(
         sites = [SITE_BY_ID[site_id]]
     else:
         return None
-    current, before = build.ranges(period, compare, data_until(today), start, end)
+    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
     f = Filter(language, exclude_no_landing)
     counts = [c for s in sites for c in _counts(s, kind, current, f)]
     then = {(c.site_id, c.key): c.value for s in sites for c in _counts(s, kind, before, f)} if before else None
@@ -408,6 +405,7 @@ def demo_ga4_rows(
 def demo_ga4_flow(
     kind: FlowKind,
     key: str,
+    site_ids: list[int],
     period: PeriodName,
     compare: CompareName,
     bucket: Bucket,
@@ -417,26 +415,30 @@ def demo_ga4_flow(
     start: date | None,
     end: date | None,
 ) -> FlowItem | None:
-    """チャネル・参照元/メディアの中身（サイトごとの推移と、そこから入ったランディングページ）。期間に無ければ None。"""
-    current, before = build.ranges(period, compare, data_until(today), start, end)
-    build.check_bucket(bucket, data_until(today), current, before)
+    """チャネル・参照元/メディアの中身（サイトごとの推移と、そこから入ったランディングページ）。画面で選んだサイト（site_ids）
+    だけで作る（表と同じサイトの数にするため）。期間に無い・無いサイトが入っていれば None。"""
+    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
+    build.check_bucket(bucket, build.default_data_until(today), current, before)
+    sites = selected_sites(SITES, site_ids)
+    if sites is None:
+        return None
     f = Filter(language, exclude_no_landing)
     fs = FLOW_SETS[kind]
-    now = {s.site_id: _flows(s, current, f, fs).get(key, Ga4Counts()) for s in SITES}
-    then = {s.site_id: _flows(s, before, f, fs).get(key, Ga4Counts()) for s in SITES} if before else None
-    sites = [
+    now = {s.site_id: _flows(s, current, f, fs).get(key, Ga4Counts()) for s in sites}
+    then = {s.site_id: _flows(s, before, f, fs).get(key, Ga4Counts()) for s in sites} if before else None
+    series = [
         FlowSite(
             site_id=s.site_id,
             name=s.name,
             series=_flow_series(s, current, bucket, f, fs, key),
             compare_series=_flow_series(s, before, bucket, f, fs, key) if before else None,
         )
-        for s in SITES
+        for s in sites
     ]
-    landing = [c for s in SITES for c in _split_rows(s, "landing", current, f, now[s.site_id].sessions, key)]
+    landing = [c for s in sites for c in _split_rows(s, "landing", current, f, now[s.site_id].sessions, key)]
     landing_before = (
-        {(c.site_id, c.key): c.value for s in SITES for c in _split_rows(s, "landing", before, f, then[s.site_id].sessions, key)}
+        {(c.site_id, c.key): c.value for s in sites for c in _split_rows(s, "landing", before, f, then[s.site_id].sessions, key)}
         if before and then
         else None
     )
-    return build.flow_item(bucket, sites, now.values(), then.values() if then else None, landing, landing_before)
+    return build.flow_item(bucket, series, now.values(), then.values() if then else None, landing, landing_before)

@@ -50,7 +50,7 @@ from glance.db.models import (
     SyncRun,
 )
 from glance.db.models import RadarBot as RadarBotRow
-from glance.ids import parse_id
+from glance.ids import parse_id, selected_sites
 from glance.jst import JST
 from glance.sync.cloudflare import HOUR_TABLE
 
@@ -360,10 +360,20 @@ async def _crawler_series(db: AsyncSession, sites: list[SiteRef], w: Window, mem
 
 
 async def access_crawler(
-    db: AsyncSession, tenant_id: int, key: str, period: AccessPeriod, compare: AccessCompare, now: datetime
+    db: AsyncSession,
+    tenant_id: int,
+    key: str,
+    site_ids: list[int],
+    period: AccessPeriod,
+    compare: AccessCompare,
+    now: datetime,
 ) -> CrawlerItem | None:
+    """クローラーの行の中身。画面で選んだサイト（site_ids）だけで作る（表と同じサイトの数にするため）。
+    紐づけていないサイト・ほかの顧客のサイトが入っていれば None（無いのと同じ）。"""
     w, before = windows(period, compare, now)
-    sites = await linked_sites(db, tenant_id)
+    sites = selected_sites(await linked_sites(db, tenant_id), site_ids)
+    if sites is None:
+        return None
     ids = [s.site_id for s in sites]
     groups, previous = await _crawler_groups(db, ids, w, before)
     every = groups.get(key)

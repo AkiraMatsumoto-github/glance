@@ -232,22 +232,31 @@ def _bot_names(members: Iterable[CrawlerMember]) -> list[str]:
 def crawlers(
     sites: list[SiteRef], groups: Mapping[str, list[CrawlerMember]], previous: Mapping[str, list[CrawlerMember]] | None
 ) -> AccessCrawlers:
-    """クローラーの表。多い順で、一覧に無いボットは最後。previous は比べる期間のまとめ（比べないときは None）。"""
+    """クローラーの表。全サイトのリクエストの多い順で、一覧に無いボットは最後。previous は比べる期間のまとめ（比べないときは None）。
+    数はサイトごとに返し、合計と「前と比べて」は画面が選んだサイトから出す（2026-11-30 利用者の依頼。初めは全サイトの合計を返していた）。"""
+
+    def site_counts(members: Iterable[CrawlerMember], site_id: int) -> CrawlerCounts:
+        return _counts(m for m in members if m.agent.site_id == site_id)
+
     rows = [
         CrawlerRow(
             key=key,
             title=crawler_title(key),
             bots=_bot_names(every),
-            totals=_counts(every),
-            compare_totals=_counts(previous.get(key, [])) if previous is not None else None,
             sites=[
-                CrawlerSite(site_id=s.site_id, **_counts(m for m in every if m.agent.site_id == s.site_id).model_dump())
+                CrawlerSite(
+                    site_id=s.site_id,
+                    **site_counts(every, s.site_id).model_dump(),
+                    compare=site_counts(previous.get(key, []), s.site_id) if previous is not None else None,
+                )
                 for s in sites
             ],
         )
         for key, every in groups.items()
     ]
-    return AccessCrawlers(sites=sites, crawlers=sorted(rows, key=lambda r: (r.key == OTHER_KEY, -r.totals.requests, r.key)))
+    return AccessCrawlers(
+        sites=sites, crawlers=sorted(rows, key=lambda r: (r.key == OTHER_KEY, -sum(s.requests for s in r.sites), r.key))
+    )
 
 
 def crawler(

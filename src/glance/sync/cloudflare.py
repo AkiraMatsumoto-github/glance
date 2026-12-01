@@ -41,7 +41,7 @@ from glance.db.models import (
 )
 from glance.jst import JST
 from glance.keys import site_secret
-from glance.sync.common import CHUNK, Outcome, SyncLog, error_text
+from glance.sync.common import CHUNK, Outcome, SyncLog, error_text, wait_turn
 
 FIRST_DAYS = 32  # 初めて取るときの日数（Cloudflare に残っている長さ）
 HOURLY_HOURS = 48  # 1時間ごとに持つ長さ（直近24時間と、比べる前の24時間）
@@ -329,6 +329,7 @@ class CloudflareSync:
             cross_rows[key] = cross_rows.get(key, 0) + r.count
 
         async with self._sessions() as db:
+            await wait_turn(db, "cloudflare", site_id, granularity)
             # 紐づけ先がこの取り込みを始めたときのままかを、紐づけの行を押さえて確かめる。付け替え（glance/sites/links.py の
             # set_link）も同じ行を押さえてから前の数を消すので、前のドメインの数が新しいドメインの数として残らない
             # （2026-11-29 レビューの対応）

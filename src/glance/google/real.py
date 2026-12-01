@@ -13,7 +13,17 @@ import httpx
 
 import google.auth.transport.requests
 from google.analytics.admin_v1beta import AnalyticsAdminServiceAsyncClient
-from google.analytics.data_v1beta import BetaAnalyticsDataAsyncClient, Dimension, Metric, OrderBy, RunRealtimeReportRequest
+from google.analytics.data_v1beta import (
+    BetaAnalyticsDataAsyncClient,
+    DateRange,
+    Dimension,
+    Filter,
+    FilterExpression,
+    Metric,
+    OrderBy,
+    RunRealtimeReportRequest,
+    RunReportRequest,
+)
 from google.api_core import exceptions as api_errors
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
@@ -24,6 +34,9 @@ from glance.google.client import (
     BreakdownDimension,
     BreakdownRow,
     EventRow,
+    Ga4Match,
+    Ga4Report,
+    Ga4ReportRow,
     GooglePermissionDenied,
     GoogleQuotaExceeded,
     GoogleUnavailable,
@@ -207,6 +220,44 @@ class RealGoogleClient:
             )
             for row in result.get("rows", [])
         ]
+
+    # Data API（日ごと）
+
+    async def ga4_report(
+        self,
+        property_id: str,
+        day: date,
+        dimensions: list[str],
+        metrics: list[str],
+        match: Ga4Match | None,
+        offset: int,
+        limit: int,
+    ) -> Ga4Report:
+        request = RunReportRequest(
+            property=f"properties/{property_id}",
+            date_ranges=[DateRange(start_date=day.isoformat(), end_date=day.isoformat())],
+            dimensions=[Dimension(name=d) for d in dimensions],
+            metrics=[Metric(name=m) for m in metrics],
+            offset=offset,
+            limit=limit,
+        )
+        if match is not None:
+            exact = FilterExpression(
+                filter=Filter(field_name=match.dimension, string_filter=Filter.StringFilter(value=match.value))
+            )
+            request.dimension_filter = FilterExpression(not_expression=exact) if match.negate else exact
+        response = await self._call(lambda: self._data.run_report(request=request))
+        return Ga4Report(
+            rows=[
+                Ga4ReportRow(
+                    dims=[v.value for v in row.dimension_values],
+                    metrics=[float(v.value or 0) for v in row.metric_values],
+                )
+                for row in response.rows
+            ],
+            row_count=response.row_count,
+            other_row=response.metadata.data_loss_from_other_row,
+        )
 
     # Data API（リアルタイム）
 

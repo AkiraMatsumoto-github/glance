@@ -124,40 +124,54 @@ async def test_demo_crawlers_by_operator_and_site(client: AsyncClient) -> None:
     assert [s["name"] for s in body["sites"]] == SITES
     crawlers = {c["key"]: c for c in body["crawlers"]}
     google = crawlers["Google"]
-    # 全サイトの列（サイトの並び順）と合計
+    # 全サイトの列（サイトの並び順）。合計は画面が選んだサイトから出すので、API は返さない（2026-11-30）
     assert [s["site_id"] for s in google["sites"]] == [1, 2, 3, 4, 5]
-    assert google["totals"]["requests"] == sum(s["requests"] for s in google["sites"])
+    assert "totals" not in google and "compare_totals" not in google
     # Googlebot と名乗る偽物（ボット判定なし）は、デモサイト A の Google の「判定なし」に出る
     assert google["sites"][0]["unverified_requests"] > 0 and google["sites"][1]["unverified_requests"] == 0
     assert google["bots"][0] == "GoogleBot"
-    assert crawlers["OpenAI"]["totals"]["blocked"] > 0
+    assert sum(s["blocked"] for s in crawlers["OpenAI"]["sites"]) > 0
     # Radar の一覧に無いが、ボット判定のあるもの（PerplexityBot）は、最後の「一覧に無いボット」
     assert body["crawlers"][-1]["key"] == "other" and body["crawlers"][-1]["title"] == "一覧に無いボット"
     assert crawlers["Google"]["title"] == "Google"
     assert "PerplexityBot/1.0" in body["crawlers"][-1]["bots"]
     # 人のブラウザと道具（判定も一覧も無いもの）は入れない
     assert not any("Chrome" in b or "python" in b for c in body["crawlers"] for b in c["bots"])
-    # 比べる期間の数は、指標ごとに返す（指標を切り替えても「前と比べて」を出すため）
-    assert google["compare_totals"]["unverified_requests"] < google["totals"]["unverified_requests"]
-    item = (await client.get("/api/demo/access/crawlers/item", params={"key": "Google"})).json()
-    assert google["compare_totals"]["requests"] == item["compare_requests"]
+    # 比べる期間の数は、サイトごと・指標ごとに返す（選んだサイトで、指標を切り替えても「前と比べて」を出すため）
+    site_a = google["sites"][0]
+    assert site_a["compare"]["unverified_requests"] < site_a["unverified_requests"]
+    item = (await client.get("/api/demo/access/crawlers/item", params={"key": "Google", "sites": [1, 2, 3, 4, 5]})).json()
+    assert sum(s["compare"]["requests"] for s in google["sites"]) == item["compare_requests"]
     none = (await client.get("/api/demo/access/crawlers?compare=none")).json()
-    assert none["crawlers"][0]["compare_totals"] is None
+    assert all(s["compare"] is None for s in none["crawlers"][0]["sites"])
 
 
 async def test_demo_crawler_item(client: AsyncClient) -> None:
+    url = "/api/demo/access/crawlers/item"
+    every = [1, 2, 3, 4, 5]
     table = (await client.get("/api/demo/access/crawlers")).json()
     row = next(c for c in table["crawlers"] if c["key"] == "OpenAI")
-    response = await client.get("/api/demo/access/crawlers/item", params={"key": "OpenAI"})
+    response = await client.get(url, params={"key": "OpenAI", "sites": every})
     assert response.status_code == 200
     item = response.json()
-    # サイト×クローラーの、時間ごとの推移（全サイト）。表の数とそろう
+    # サイト×クローラーの、時間ごとの推移（全サイトを選んだとき）。表の数とそろう
     assert [s["site_id"] for s in item["sites"]] == [1, 2, 3, 4, 5]
     assert all(len(s["series"]) == 24 for s in item["sites"])
     assert [sum(p["requests"] for p in s["series"]) for s in item["sites"]] == [s["requests"] for s in row["sites"]]
-    assert item["totals"] == row["totals"]
+    # 全サイトを選んだときの表の合計とそろう
+    assert item["totals"] == {k: sum(s[k] for s in row["sites"]) for k in item["totals"]}
     assert (403, "block") in {(s["status"], s["action"]) for s in item["statuses"]}
     assert item["agents"][0]["name"] == "GPTBot/1.3"
-    other = (await client.get("/api/demo/access/crawlers/item", params={"key": "other"})).json()
+    # 選んだサイトだけで作る（表と同じサイトの数にするため。2026-11-30 利用者の依頼）
+    picked = (await client.get(url, params={"key": "OpenAI", "sites": [1, 3]})).json()
+    mine = [s for s in row["sites"] if s["site_id"] in (1, 3)]
+    assert [s["site_id"] for s in picked["sites"]] == [1, 3]
+    assert picked["totals"] == {k: sum(s[k] for s in mine) for k in picked["totals"]}
+    assert picked["compare_requests"] == sum(s["compare"]["requests"] for s in mine)
+    assert sum(st["count"] for st in picked["statuses"]) == picked["totals"]["requests"]
+    # 選ばないと断る。無いサイトが入っていれば、無いのと同じ
+    assert (await client.get(url, params={"key": "OpenAI"})).status_code == 422
+    assert (await client.get(url, params={"key": "OpenAI", "sites": [1, 99]})).status_code == 404
+    other = (await client.get(url, params={"key": "other", "sites": every})).json()
     assert other["title"] == "一覧に無いボット"
-    assert (await client.get("/api/demo/access/crawlers/item", params={"key": "Nobody"})).status_code == 404
+    assert (await client.get(url, params={"key": "Nobody", "sites": every})).status_code == 404

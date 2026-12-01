@@ -2,17 +2,18 @@
 
 ログイン中に画面を開くと、画面が POST /api/sync を呼ぶ。紐づけ（接続設定）ごとに、その紐づけ先の取得ログが
 新しくなければ、API の中で裏で取り込む（2026-11-29 利用者の決定。毎日のタイマーは使わない）。
-- Search Console・Bing は、1日に何回開いても紐づけごとに1回だけ（今日（日本時間）の取得ログがあれば取らない）
+- Search Console・Bing・GA4 は、1日に何回開いても紐づけごとに1回だけ（今日（日本時間）の取得ログがあれば取らない）
 - Cloudflare（アクセス）は、前に取ってから10分たっていれば取る（直近の1時間ごとの数を見るため）
-- 失敗した回も数える（同じ失敗で何度も呼ばない。Search Console・Bing は翌日、Cloudflare は10分後にやり直す）
+- 失敗した回も数える（同じ失敗で何度も呼ばない。Search Console・Bing・GA4 は翌日、Cloudflare は10分後にやり直す）
 - 新しく紐づけたサイト・紐づけ先を変えたサイトは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）
 - 取るのは、ログインした人の顧客のサイトだけ。顧客・ソースごとに、動かす取り込みは1つまで（ソースどうしは待たない。
   Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）
 - 「更新」を押したとき（POST /api/sync/refresh）は、その画面のソースの、取り終えていない紐づけを取る（2026-11-30 利用者の決定。
-  トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝上の期間に
-  取得ログがあり、どの表も最後の回が成功している。取り終えていれば、同じ数を取り直さない。取り込み中のソースは重ねて始めない
+  トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝
+  Search Console・Bing・GA4 は1時間以内、Cloudflare は10分以内に取得ログがあり、どの表も最後の回が成功している。取り終えていれば、
+  同じ数を取り直さない。取り込み中のソースは重ねて始めない
 - 様子（GET /api/sync）は、取り込み中のソースを返す。画面は、自分の数字のソースだけを見る（SEO は Search Console・Bing、
-  アクセスは Cloudflare。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
+  アクセスは Cloudflare、GA4 は GA4。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
 """
 
 import asyncio
@@ -35,8 +36,11 @@ from glance.sync.runner import Syncer
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
 
-SOURCES: tuple[Source, ...] = ("gsc", "bing", "cloudflare")
+SOURCES: tuple[Source, ...] = ("gsc", "bing", "cloudflare", "ga4")
 CLOUDFLARE_INTERVAL = timedelta(minutes=10)  # Cloudflare を取り直すまでの間
+# 「更新」を押したとき、日ごとのソース（Search Console・Bing・GA4）を取り直すまでの間（2026-11-30 利用者の決定。直近の数字が
+# 1日の中でも変わり、新しい日が入る時刻も決まっていないため。画面を開いたときの自動の取り込みは、1日1回のまま）
+DAILY_REFRESH_INTERVAL = timedelta(hours=1)
 
 
 class SyncStatus(BaseModel):
@@ -44,9 +48,14 @@ class SyncStatus(BaseModel):
 
 
 def _since(now: datetime) -> ColumnElement[datetime]:
-    """取得ログを新しいとみる始まり。Search Console・Bing は今日（日本時間）、Cloudflare は10分前。"""
+    """画面を開いたとき、取得ログを新しいとみる始まり。Search Console・Bing・GA4 は今日（日本時間）、Cloudflare は10分前。"""
     today = datetime.combine(now.astimezone(JST).date(), time(), JST)
     return case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=today)
+
+
+def _refresh_since(now: datetime) -> ColumnElement[datetime]:
+    """「更新」を押したとき、取得ログを新しいとみる始まり。Search Console・Bing・GA4 は1時間前、Cloudflare は10分前。"""
+    return case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=now - DAILY_REFRESH_INTERVAL)
 
 
 def _runs_since(since: ColumnElement[datetime], *conditions: ColumnElement[bool]) -> Exists:
@@ -67,9 +76,9 @@ async def pending_sites(db: AsyncSession, tenant_id: int, now: datetime) -> dict
 
 
 async def unfinished_sites(db: AsyncSession, tenant_id: int, now: datetime, sources: Sequence[Source]) -> dict[Source, list[int]]:
-    """「更新」を押したとき: 取り終えていない紐づけ。新しい取得ログが無いか、どれかの表の最後の回が失敗しているもの。
-    取り終えていれば、同じ数を取り直さない（2026-11-30 利用者の決定）。"""
-    since = _since(now)
+    """「更新」を押したとき: 取り終えていない紐づけ。新しい取得ログ（Search Console・Bing・GA4 は1時間以内、Cloudflare は10分以内）が
+    無いか、どれかの表の最後の回が失敗しているもの。取り終えていれば、同じ数を取り直さない（2026-11-30 利用者の決定）。"""
+    since = _refresh_since(now)
     later = aliased(SyncRun)
     retried = exists().where(
         later.site_id == SyncRun.site_id,

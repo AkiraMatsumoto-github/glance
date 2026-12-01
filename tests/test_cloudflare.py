@@ -349,15 +349,15 @@ async def test_relinking_to_another_zone_refetches(app: FastAPI, logged_in: Asyn
 
 async def test_open_syncs_cloudflare_every_ten_minutes(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     await linked_site(logged_in)
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare", "ga4"]}
     await app.state.auto_sync.wait()
     runs = "SELECT count(*) FROM sync_runs WHERE source = 'cloudflare'"
     first = _count(database_url, runs)
     assert first == 3
 
-    # 10分たつまでは取り直さない
+    # 10分たつまでは取り直さない（GA4 は1日1回なので、Cloudflare の取得ログだけ古くする）
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
-    db_query(database_url, "UPDATE sync_runs SET started_at = started_at - interval '11 minutes'")
+    db_query(database_url, "UPDATE sync_runs SET started_at = started_at - interval '11 minutes' WHERE source = 'cloudflare'")
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
     await app.state.auto_sync.wait()
     assert _count(database_url, runs) == first + 2  # 1日ごと・1時間ごと（ボットの一覧は1日1回）
@@ -409,7 +409,7 @@ async def test_refresh_retries_after_failure(app: FastAPI, logged_in: AsyncClien
 
 async def test_refresh_needs_sources_and_login(client: AsyncClient, logged_in: AsyncClient) -> None:
     assert (await logged_in.post("/api/sync/refresh", json={"sources": []})).status_code == 422
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).status_code == 422
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["realtime"]})).status_code == 422
     # 紐づけが無ければ何も始めない
     assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
     client.cookies.clear()
@@ -439,10 +439,11 @@ async def test_open_syncs_each_source_separately(app: FastAPI, logged_in: AsyncC
     gated = Gated()
     app.state.cloudflare_client = gated
     await linked_site(logged_in)
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
-    # Cloudflare の取り込み中でも、新しく紐づけた Search Console は待たずに始める。様子はソースごとに返す
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare", "ga4"]}
+    await _wait_until(logged_in, ["cloudflare"])
+    # Cloudflare の取り込み中でも、新しく紐づけた Search Console（と、追加したサイトの GA4）は待たずに始める。様子はソースごとに返す
     await add_site(logged_in, "900000002", "sc-domain:logishift.example")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "cloudflare"]}
+    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "cloudflare", "ga4"]}
     await _wait_until(logged_in, ["cloudflare"])
     # 動いている Cloudflare は、重ねて始めない
     assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
@@ -499,14 +500,13 @@ async def test_access_from_stored_numbers(app: FastAPI, logged_in: AsyncClient, 
         # クローラー（運営会社ごと）。Googlebot と名乗る判定なしの分は、Google の「判定なし」に入る
         crawlers = await access_crawlers(db, tenant, "last_24_hours", "previous_period", NOW)
         assert [c.key for c in crawlers.crawlers] == ["Google", "OpenAI"]
-        google_row = crawlers.crawlers[0]
-        assert 0 < google_row.totals.unverified_requests < google_row.totals.requests
-        assert google_row.sites[0].requests == google_row.totals.requests and google_row.compare_totals is not None
-        crawler = await access_crawler(db, tenant, "Google", "last_24_hours", "previous_period", NOW)
+        google_site = crawlers.crawlers[0].sites[0]
+        assert 0 < google_site.unverified_requests < google_site.requests and google_site.compare is not None
+        crawler = await access_crawler(db, tenant, "Google", [site["id"]], "last_24_hours", "previous_period", NOW)
         assert crawler is not None and len(crawler.agents) == 2 and len(crawler.sites[0].series) == 24
         assert sum(p.requests for p in crawler.sites[0].series) == crawler.totals.requests
         assert {st.status for st in crawler.statuses} == {200, 404}
-        assert await access_crawler(db, tenant, "Nobody", "last_24_hours", "none", NOW) is None
+        assert await access_crawler(db, tenant, "Nobody", [site["id"]], "last_24_hours", "none", NOW) is None
 
 
 async def test_access_api(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
@@ -523,12 +523,15 @@ async def test_access_api(app: FastAPI, logged_in: AsyncClient, database_url: st
     assert item.status_code == 200 and item.json()["title"] == detail["agents"][0]["name"]
     crawlers = (await logged_in.get("/api/access/crawlers")).json()
     assert crawlers["sites"] == [{"site_id": site["id"], "name": site["name"]}]
-    crawler = await logged_in.get("/api/access/crawlers/item", params={"key": crawlers["crawlers"][0]["key"]})
+    crawler_params = {"key": crawlers["crawlers"][0]["key"], "sites": [site["id"]]}
+    crawler = await logged_in.get("/api/access/crawlers/item", params=crawler_params)
     assert crawler.status_code == 200
 
     # 紐づけていないサイト・ほかの顧客のサイトは、無いのと同じ
     other = await add_site(logged_in, "900000002")
     assert (await logged_in.get(f"/api/access/sites/{other['id']}")).status_code == 404
+    unlinked = {**crawler_params, "sites": [site["id"], other["id"]]}
+    assert (await logged_in.get("/api/access/crawlers/item", params=unlinked)).status_code == 404
     db_query(database_url, "UPDATE sites SET tenant_id = %s WHERE id = %s", (other_tenant(database_url), site["id"]))
     assert (await logged_in.get(f"/api/access/sites/{site['id']}")).status_code == 404
     assert (await logged_in.get("/api/access")).json()["sites"] == []
@@ -551,7 +554,7 @@ async def test_access_odd_ids(app: FastAPI, logged_in: AsyncClient) -> None:
 
 async def test_access_requires_login(client: AsyncClient) -> None:
     for url in ("/api/access", "/api/access/sites/1", "/api/access/sites/1/item?kind=page&value=/", "/api/access/crawlers",
-                "/api/access/crawlers/item?key=Google"):
+                "/api/access/crawlers/item?key=Google&sites=1"):
         assert (await client.get(url)).status_code == 401, url
 
 
@@ -594,3 +597,10 @@ async def test_real_cloudflare_client() -> None:
         await client.zones("bad")
     with pytest.raises(CloudflareRateLimited):
         await client.verify("busy")
+
+
+async def test_concurrent_cloudflare_syncs_do_not_collide(app: FastAPI, logged_in: AsyncClient) -> None:
+    # 画面を開いたときの取り込みと、手で動かすコマンドが、同じサイトを同時に取っても、同じ区切りの行は重ならない
+    await linked_site(logged_in)
+    first, second = await asyncio.gather(make_syncer(app, NOW).run({"cloudflare"}), make_syncer(app, NOW).run({"cloudflare"}))
+    assert all(o.error is None for o in [*first, *second]), [o.error for o in [*first, *second]]

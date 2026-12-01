@@ -7,13 +7,15 @@ import { RowList } from "@/components/ga4/rows-table";
 import { Stat } from "@/components/selectable-card";
 import { type Order, OrderSwitch } from "@/components/table-parts";
 import { SiteTrend } from "@/components/trend-section";
+import { sitesQuery } from "@/lib/api";
 import { formatCompact, formatDayTick, formatNumber } from "@/lib/format";
 import { formatMetricChange, formatSeconds, secondsPerSession } from "@/lib/ga4-metrics";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import type { FlowItem, FlowKind } from "@/lib/types";
 
 // チャネル・参照元/メディアの行を押したときの中身（docs/01_design/screen_design.md §10）。作りはアクセスのクローラーの中身と同じで、
-// 合計の数（PV・セッション・滞在時間）・サイトごとの推移と、そこから入ったランディングページの表（全サイト）
+// 合計の数（PV・セッション・滞在時間）・サイトごとの推移と、そこから入ったランディングページの表。
+// どれも上のカードで選んだサイトだけで出す（表と同じサイトの数。2026-11-30 利用者の依頼）
 
 export type OpenFlow = { kind: FlowKind; key: string };
 
@@ -66,19 +68,25 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
 export function FlowDialog({
   endpoint,
   query,
+  sites,
   open,
   colors,
   onClose,
 }: {
   endpoint: string; // /api/demo/ga4
   query: string; // 画面全体の条件（期間・言語など）と区切り
+  sites: { site_id: number }[]; // 上のカードで選んだサイト
   open: OpenFlow | null;
   colors: Map<number, string>;
   onClose: () => void;
 }) {
   return (
     <DataDialog<FlowItem>
-      url={open ? `${endpoint}/flows/item?${new URLSearchParams({ kind: open.kind, key: open.key })}&${query}` : null}
+      url={
+        open
+          ? `${endpoint}/flows/item?${new URLSearchParams({ kind: open.kind, key: open.key })}&${sitesQuery(sites)}&${query}`
+          : null
+      }
       size="xl"
       title={() => open?.key ?? ""}
       description={() => (open ? KIND_LABELS[open.kind] : "")}
