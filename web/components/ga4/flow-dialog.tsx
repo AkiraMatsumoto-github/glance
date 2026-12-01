@@ -1,11 +1,8 @@
 "use client";
 
-import { useState } from "react";
-
 import { DataDialog, DialogBlock } from "@/components/data-dialog";
 import { RowList } from "@/components/ga4/rows-table";
 import { Stat } from "@/components/selectable-card";
-import { type Order, OrderSwitch } from "@/components/table-parts";
 import { SiteTrend } from "@/components/trend-section";
 import { selectedUrl } from "@/lib/api";
 import { formatCompact, formatNumber } from "@/lib/format";
@@ -22,7 +19,6 @@ export type OpenFlow = { kind: FlowKind; key: string };
 const KIND_LABELS: Record<FlowKind, string> = { channel: "チャネル", source_medium: "参照元/メディア" };
 
 function Content({ item, colors }: { item: FlowItem; colors: Map<number, string> }) {
-  const [order, setOrder] = useState<Order>("count");
   const t = item.totals;
   const before = item.compare_totals;
   const hasCompare = before !== null;
@@ -51,11 +47,10 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
         chart={{ title: "セッション", format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
       />
 
-      <DialogBlock title="ランディングページ" controls={hasCompare && <OrderSwitch order={order} onChange={setOrder} />}>
+      <DialogBlock title="ランディングページ">
         <RowList
           kind="landing"
           rows={item.landing}
-          order={hasCompare ? order : "count"}
           sites={item.sites}
           colors={colors}
           hasCompare={hasCompare}

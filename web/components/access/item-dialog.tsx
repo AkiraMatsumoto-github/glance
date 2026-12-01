@@ -1,10 +1,10 @@
 "use client";
 
-import { AgentCell, StatusTable, VerifiedCell } from "@/components/access/parts";
+import { AgentCountTable, StatusTable } from "@/components/access/parts";
 import { DataDialog, DialogBlock } from "@/components/data-dialog";
-import { OPEN_ROW } from "@/components/table-parts";
+import { type SortColumn, SortHead, useSort } from "@/components/table-parts";
 import { Stat } from "@/components/selectable-card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { verifiedLabel } from "@/lib/access-metrics";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import { formatNumber } from "@/lib/format";
@@ -49,9 +49,19 @@ function Bars({ item, bucket }: { item: AccessItem; bucket: Bucket }) {
   );
 }
 
+type ItemPage = AccessItem["pages"][number];
+
+// 来たページの表の、並べられる列（初めは回数の多い順）
+const PAGE_COLUMNS: Record<string, SortColumn<ItemPage>> = {
+  path: { value: (p) => p.path, first: "asc" },
+  status: { value: (p) => p.status, first: "asc" },
+  requests: { value: (p) => p.requests },
+};
+
 function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: Bucket; onOpen: (next: OpenItem) => void }) {
   const t = item.totals;
   const { slot, unit } = bucketFormat(bucket);
+  const { sorter: pageSorter, sort: sortPages } = useSort(PAGE_COLUMNS, "requests");
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap gap-x-8 gap-y-3">
@@ -78,25 +88,8 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: Bucket; o
 
       {item.agents.length > 0 && (
         <DialogBlock title="UA">
-          {/* サイト別の UA の表と同じ形。行を押すと、その UA の中身に移る */}
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow>
-                <TableHead>UA</TableHead>
-                <TableHead className="w-32">ボット判定</TableHead>
-                <TableHead className={`w-20 ${NUM}`}>回数</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {item.agents.map((a) => (
-                <TableRow key={a.key} className={OPEN_ROW} onClick={() => onOpen({ kind: "agent", value: a.key })}>
-                  <AgentCell name={a.name} userAgent={a.user_agent} open />
-                  <VerifiedCell verified={a.verified} />
-                  <TableCell className={NUM}>{formatNumber(a.requests)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          {/* 行を押すと、その UA の中身に移る */}
+          <AgentCountTable agents={item.agents} rowKey={(a) => a.key} onOpen={(a) => onOpen({ kind: "agent", value: a.key })} />
         </DialogBlock>
       )}
 
@@ -105,13 +98,19 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: Bucket; o
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>ページ</TableHead>
-                <TableHead>ステータス</TableHead>
-                <TableHead className={NUM}>回数</TableHead>
+                <SortHead column="path" sorter={pageSorter}>
+                  ページ
+                </SortHead>
+                <SortHead column="status" sorter={pageSorter}>
+                  ステータス
+                </SortHead>
+                <SortHead column="requests" sorter={pageSorter} className={NUM}>
+                  回数
+                </SortHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {item.pages.map((p) => (
+              {sortPages(item.pages).map((p) => (
                 <TableRow key={`${p.path}:${p.status}`}>
                   <TableCell className="whitespace-normal break-all">{p.path}</TableCell>
                   <TableCell className="tabular-nums">{p.status}</TableCell>

@@ -2,30 +2,25 @@
 
 import { useState } from "react";
 
-import { Segmented } from "@/components/segmented";
 import { SelectPrompt } from "@/components/site-selection";
 import { SeriesLegend } from "@/components/series-legend";
 import { SiteName } from "@/components/site-name";
+import { CHANGE_SORT_TITLE, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
+import { formatChangeValue } from "@/lib/metrics";
 import { ctr, formatMetric } from "@/lib/seo-metrics";
 import type { SeoSite } from "@/lib/types";
 import { NUM } from "@/lib/utils";
 
 // クエリ・ページの一覧（docs/01_design/screen_design.md §7）。選んだサイトをまとめて、クリックの多い順に20件。
-// 「もっと見る」で100件まで。「増えた／減った」で、比べる期間との差の大きい順に並べ替える。
+// 「もっと見る」で100件まで。見出しを押すと、その列で並べ替える（table-parts.tsx の useSort。2026-12-01 から。
+// 初めは「すべて／増えた／減った」の切り替えだった）。「前と比べて」はクリックの差で並べる。
 // API はサイトごとの上位100件を返すので、どのサイトの組み合わせでも上位100件はこの中に入る
 
 const LIMIT = 20;
 const MAX = 100;
-
-type Order = "clicks" | "up" | "down";
-const ORDERS: Record<Order, { label: string; empty: string }> = {
-  clicks: { label: "クリックの多い順", empty: "この期間に表示された" },
-  up: { label: "クリックが増えた順", empty: "クリックが増えた" },
-  down: { label: "クリックが減った順", empty: "クリックが減った" },
-};
 
 type Row = {
   key: string;
@@ -58,20 +53,16 @@ function rowsOf(kind: "query" | "page", sites: SeoSite[]): Row[] {
   });
 }
 
-function sortRows(rows: Row[], order: Order): Row[] {
-  if (order === "clicks") return [...rows].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
-  // 増えた順は差の大きい順、減った順は減り方の大きい順。差のないもの・比べられないものは出さない
-  const sign = order === "up" ? 1 : -1;
-  const gain = (r: Row) => (r.change ?? 0) * sign;
-  return rows.filter((r) => gain(r) > 0).sort((a, b) => gain(b) - gain(a));
-}
+// 並べられる列。初めはクリックの多い順（同じなら表示回数の多い順になるよう、表示回数の順に並べた行を渡す）。
+// 掲載順位は小さい（上位の）順から
+const COLUMNS: Record<string, SortColumn<Row>> = {
+  name: { value: (r) => r.name, first: "asc" },
+  clicks: { value: (r) => r.clicks },
+  impressions: { value: (r) => r.impressions },
+  ctr: { value: (r) => ctr(r) },
+  position: { value: (r) => r.position, first: "asc" },
+};
 
-// クリックの差（+12、-3、±0）
-function formatClickDiff(change: number | null): string {
-  if (change === null) return "—";
-  if (change === 0) return "±0";
-  return `${change > 0 ? "+" : "-"}${formatNumber(Math.abs(change))}`;
-}
 
 export function RankingTable({
   kind,
@@ -84,12 +75,16 @@ export function RankingTable({
   colors: Map<number, string>;
   hasCompare: boolean;
 }) {
-  const [order, setOrder] = useState<Order>("clicks");
   const [expanded, setExpanded] = useState(false);
   const noun = kind === "query" ? "クエリ" : "ページ";
-  // 比べないときは、増えた・減ったで並べられない
-  const activeOrder = hasCompare ? order : "clicks";
-  const rows = sortRows(rowsOf(kind, sites), activeOrder);
+  // 「前と比べて」は、比べるときだけ並べられる（比べるのをやめたら、初めの並びに戻る）
+  const columns: Record<string, SortColumn<Row>> = {
+    ...COLUMNS,
+    site: { value: (r) => siteOrder(sites, r.site.site_id), first: "asc" },
+    ...(hasCompare && { change: { value: (r: Row) => r.change } }),
+  };
+  const { sorter, sort } = useSort(columns, "clicks");
+  const rows = sort(rowsOf(kind, sites).sort((a, b) => b.impressions - a.impressions));
   const shown = rows.slice(0, expanded ? MAX : LIMIT);
 
   return (
@@ -97,21 +92,6 @@ export function RankingTable({
       <div className="border-b px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="text-base font-medium">{noun}</h2>
-          <span className="text-xs text-ink-3">{ORDERS[activeOrder].label}</span>
-          {hasCompare && (
-            <div className="ml-auto">
-              <Segmented
-                label="並べ方"
-                options={[
-                  { value: "clicks", label: "すべて" },
-                  { value: "up", label: "増えた" },
-                  { value: "down", label: "減った" },
-                ]}
-                value={order}
-                onChange={setOrder}
-              />
-            </div>
-          )}
         </div>
         {sites.length > 0 && <SeriesLegend sites={sites} colors={colors} />}
       </div>
@@ -119,10 +99,7 @@ export function RankingTable({
       {sites.length === 0 ? (
         <SelectPrompt />
       ) : shown.length === 0 ? (
-        <p className="px-4 py-6 text-ink-3">
-          {ORDERS[activeOrder].empty}
-          {noun}はありません。
-        </p>
+        <p className="px-4 py-6 text-ink-3">この期間に表示された{noun}はありません。</p>
       ) : (
         <>
           {/* スマホでは名前が潰れないよう、表を横にスクロールさせる */}
@@ -130,13 +107,29 @@ export function RankingTable({
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
-                <TableHead>{kind === "query" ? "クエリ" : "ページ（タイトル / パス）"}</TableHead>
-                <TableHead className="w-36">サイト</TableHead>
-                <TableHead className={`w-20 ${NUM}`}>クリック</TableHead>
-                {hasCompare && <TableHead className={`w-24 ${NUM}`}>前と比べて</TableHead>}
-                <TableHead className={`w-20 ${NUM}`}>表示回数</TableHead>
-                <TableHead className={`w-16 ${NUM}`}>CTR</TableHead>
-                <TableHead className={`w-20 ${NUM} pr-4`}>掲載順位</TableHead>
+                <SortHead column="name" sorter={sorter}>
+                  {kind === "query" ? "クエリ" : "ページ（タイトル / パス）"}
+                </SortHead>
+                <SortHead column="site" sorter={sorter} className="w-36">
+                  サイト
+                </SortHead>
+                <SortHead column="clicks" sorter={sorter} className={`w-20 ${NUM}`}>
+                  クリック
+                </SortHead>
+                {hasCompare && (
+                  <SortHead column="change" sorter={sorter} className={`w-24 ${NUM}`} title={CHANGE_SORT_TITLE}>
+                    前と比べて
+                  </SortHead>
+                )}
+                <SortHead column="impressions" sorter={sorter} className={`w-20 ${NUM}`}>
+                  表示回数
+                </SortHead>
+                <SortHead column="ctr" sorter={sorter} className={`w-16 ${NUM}`}>
+                  CTR
+                </SortHead>
+                <SortHead column="position" sorter={sorter} className={`w-20 ${NUM} pr-4`}>
+                  掲載順位
+                </SortHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -157,7 +150,7 @@ export function RankingTable({
                       className={`${NUM} text-ink-2`}
                       title={row.change === null ? "比べる期間の数字がありません" : undefined}
                     >
-                      {formatClickDiff(row.change)}
+                      {formatChangeValue(row.change) ?? "—"}
                     </TableCell>
                   )}
                   <TableCell className={NUM}>{formatNumber(row.impressions)}</TableCell>

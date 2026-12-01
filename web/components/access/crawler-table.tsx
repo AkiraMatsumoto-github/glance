@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { AgentCell, StatusTable, VerifiedCell } from "@/components/access/parts";
+import { AgentCountTable, StatusTable } from "@/components/access/parts";
 import { DataDialog, DialogBlock } from "@/components/data-dialog";
 import { Section } from "@/components/section";
 import { SiteMatrix } from "@/components/site-matrix";
@@ -10,12 +10,10 @@ import { Segmented } from "@/components/segmented";
 import { Stat } from "@/components/selectable-card";
 import { selectedSum } from "@/components/site-selection";
 import { SiteTrend } from "@/components/trend-section";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { selectedUrl } from "@/lib/api";
-import { bucketFormat, formatCountChange } from "@/lib/metrics";
+import { bucketFormat, changeValue, formatChangeValue, formatCountChange } from "@/lib/metrics";
 import { formatCompact, formatNumber } from "@/lib/format";
 import type { AccessCrawlers, CrawlerCounts, CrawlerItem } from "@/lib/types";
-import { NUM } from "@/lib/utils";
 
 // クローラー（docs/01_design/screen_design.md §9）。UA を Cloudflare Radar のボットの一覧で運営会社にまとめ、
 // 行は運営会社、列は上のカードで選んだサイトと合計の表にする（2026-11-29 利用者の依頼。初めはサイトごとのカードだった）。
@@ -58,9 +56,7 @@ export function CrawlerTable({
   const rows = data.crawlers
     .map((row) => ({ row, ...selectedSum(row.sites, sites, addCrawlerCounts) }))
     // 選んだサイトに来ていないクローラーは出さない
-    .filter(({ total }) => total.requests > 0)
-    // 選んだ指標の合計の多い順（同じなら API の並び）
-    .sort((a, b) => b.total[metric] - a.total[metric]);
+    .filter(({ total }) => total.requests > 0);
   return (
     <Section title="クローラー" controls={<Segmented label="指標" options={METRICS} value={metric} onChange={setMetric} />}>
       <SiteMatrix
@@ -73,7 +69,14 @@ export function CrawlerTable({
         value={({ row }, siteId) => row.sites.find((s) => s.site_id === siteId)?.[metric] ?? 0}
         total={({ total }) => total[metric]}
         format={formatNumber}
-        change={hasCompare ? ({ total, before }) => formatCountChange(total[metric], before?.[metric]) : null}
+        change={
+          hasCompare
+            ? {
+                text: ({ total, before }) => formatChangeValue(changeValue(total[metric], before?.[metric])),
+                value: ({ total, before }) => changeValue(total[metric], before?.[metric]),
+              }
+            : null
+        }
         empty="この期間に来たクローラーはありません。"
         onOpen={({ row }) => onOpen(row.key)}
       />
@@ -107,24 +110,7 @@ function Content({ item, colors }: { item: CrawlerItem; colors: Map<number, stri
       </DialogBlock>
 
       <DialogBlock title="UA">
-        <Table className="table-fixed">
-          <TableHeader>
-            <TableRow>
-              <TableHead>UA</TableHead>
-              <TableHead className="w-32">ボット判定</TableHead>
-              <TableHead className={`w-20 ${NUM}`}>回数</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {item.agents.map((a) => (
-              <TableRow key={`${a.name}:${a.verified}`}>
-                <AgentCell name={a.name} userAgent={a.user_agent} />
-                <VerifiedCell verified={a.verified} />
-                <TableCell className={NUM}>{formatNumber(a.requests)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <AgentCountTable agents={item.agents} rowKey={(a) => `${a.name}:${a.verified}`} />
       </DialogBlock>
     </div>
   );

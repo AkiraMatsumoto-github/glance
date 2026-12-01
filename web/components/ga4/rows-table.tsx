@@ -6,18 +6,30 @@ import { Section } from "@/components/section";
 import { Segmented } from "@/components/segmented";
 import { SiteName } from "@/components/site-name";
 import { SelectPrompt } from "@/components/site-selection";
-import { ChangeCell, Count, Empty, type Order, OrderSwitch, sortByOrder, useExpand } from "@/components/table-parts";
+import {
+  CHANGE_SORT_TITLE,
+  ChangeCell,
+  Count,
+  Empty,
+  type SortColumn,
+  SortHead,
+  siteOrder,
+  useExpand,
+  useSort,
+} from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { countryName } from "@/lib/format";
 import { selectedUrl } from "@/lib/api";
 import { formatSeconds, secondsPerSession } from "@/lib/ga4-metrics";
+import { changeValue } from "@/lib/metrics";
 import { type Ga4Row, type Ga4RowKind, type Ga4Rows, OTHER_KEY } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 import { NUM } from "@/lib/utils";
 
 // GA4 のページ・国・イベントの表（docs/01_design/screen_design.md §10）。上のカードで選んだサイトだけで作る（2026-12-01
 // 利用者の依頼。初めは表ごとに「全サイト」か1つのサイトを選んでいて、カードの選択と連動していなかった）。2つ以上選んでいれば
-// サイトの列を出す。[多い順｜増えた順]。上位に入らなかった分（OTHER_KEY）は、いつも最後の1行（増えた順には入れない）
+// サイトの列を出す。見出しを押すと、その列で並べ替える（初めは多い順。table-parts.tsx の useSort）。
+// 上位に入らなかった分（OTHER_KEY）は、どの並びでもいつも最後の1行
 
 const NO_LANDING_PAGE = "(not set)"; // ランディングページなし（GA4 の値）
 const KEPT_PAGES = 300; // 取り込みで、日ごとにページごとに持つ数（残りは OTHER_KEY にまとめる。database_design.md §3）
@@ -39,22 +51,15 @@ function rowName(kind: Ga4RowKind, row: Ga4Row): { name: string; sub: string | n
   return row.title ? { name: row.title, sub: row.key } : { name: row.key, sub: null };
 }
 
-function sortRows(rows: Ga4Row[], order: Order): Ga4Row[] {
-  const other = rows.filter((r) => r.key === OTHER_KEY);
-  const sorted = sortByOrder(
-    rows.filter((r) => r.key !== OTHER_KEY),
-    order,
-    (r) => r.value,
-    (r) => r.compare_value,
-  );
-  return order === "count" ? [...sorted, ...other] : sorted;
+// 滞在時間（セッションあたりのエンゲージメント時間）
+function rowSeconds(row: Ga4Row): number | null {
+  return secondsPerSession({ engagement_seconds: row.engagement_seconds ?? 0, sessions: row.value });
 }
 
-// 表の中身（多い順・増えた順に並べ、上位20件と「もっと見る」）。ページ・国・イベントの表と、流入の中身のランディングページで使う
+// 表の中身（見出しで並べ替え、上位20件と「もっと見る」）。ページ・国・イベントの表と、流入の中身のランディングページで使う
 export function RowList({
   kind,
   rows,
-  order,
   sites,
   colors,
   hasCompare,
@@ -62,31 +67,57 @@ export function RowList({
 }: {
   kind: Ga4RowKind;
   rows: Ga4Row[];
-  order: Order;
   sites: { site_id: number; name: string }[];
   colors: Map<number, string>;
   hasCompare: boolean;
   showSite: boolean; // いくつものサイトの行を並べるときは、サイトの列を出す
 }) {
-  const { shown, more } = useExpand(sortRows(rows, order));
   const text = KIND_TEXT[kind];
   // ランディングページ・国は、セッションのほかに PV と滞在時間を出す（2026-11-30 利用者の決定。初めはエンゲージ率とキーイベント）
   const withDetail = kind === "landing" || kind === "country";
-  if (shown.length === 0) {
-    return <Empty>{order === "growth" ? "増えたものはありません。" : "この期間の数字はありません。"}</Empty>;
-  }
+  // 並べられる列は、出している列だけ（列を出さなくなったら、初めの並びに戻る）
+  const columns: Record<string, SortColumn<Ga4Row>> = {
+    name: { value: (row) => rowName(kind, row).name, first: "asc" },
+    value: { value: (row) => row.value },
+    ...(showSite && { site: { value: (row) => siteOrder(sites, row.site_id), first: "asc" } }),
+    ...(hasCompare && { change: { value: (row) => changeValue(row.value, row.compare_value) } }),
+    ...(withDetail && { page_views: { value: (row) => row.page_views }, seconds: { value: rowSeconds } }),
+  };
+  const { sorter, sort } = useSort(columns, "value");
+  const { shown, more } = useExpand(sort(rows, (row) => row.key === OTHER_KEY));
+  if (shown.length === 0) return <Empty>この期間の数字はありません。</Empty>;
   return (
     <>
       <Table className="min-w-[760px] table-fixed">
         <TableHeader>
           <TableRow>
             <TableHead className="w-10 pl-4">#</TableHead>
-            {showSite && <TableHead className="w-36">サイト</TableHead>}
-            <TableHead>{text.head}</TableHead>
-            <TableHead className={`w-24 ${NUM}`}>{text.value}</TableHead>
-            {hasCompare && <TableHead className={`w-24 ${NUM}`}>前と比べて</TableHead>}
-            {withDetail && <TableHead className={`w-24 ${NUM}`}>PV</TableHead>}
-            {withDetail && <TableHead className={`w-24 ${NUM} pr-4`}>滞在時間</TableHead>}
+            {showSite && (
+              <SortHead column="site" sorter={sorter} className="w-36">
+                サイト
+              </SortHead>
+            )}
+            <SortHead column="name" sorter={sorter}>
+              {text.head}
+            </SortHead>
+            <SortHead column="value" sorter={sorter} className={`w-24 ${NUM}`}>
+              {text.value}
+            </SortHead>
+            {hasCompare && (
+              <SortHead column="change" sorter={sorter} className={`w-24 ${NUM}`} title={CHANGE_SORT_TITLE}>
+                前と比べて
+              </SortHead>
+            )}
+            {withDetail && (
+              <SortHead column="page_views" sorter={sorter} className={`w-24 ${NUM}`}>
+                PV
+              </SortHead>
+            )}
+            {withDetail && (
+              <SortHead column="seconds" sorter={sorter} className={`w-24 ${NUM} pr-4`}>
+                滞在時間
+              </SortHead>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -111,9 +142,7 @@ export function RowList({
                 {hasCompare && <ChangeCell now={row.value} before={row.compare_value} className={!withDetail ? "pr-4" : undefined} />}
                 {withDetail && <Count value={row.page_views ?? 0} />}
                 {withDetail && (
-                  <TableCell className={`${NUM} pr-4`}>
-                    {formatSeconds(secondsPerSession({ engagement_seconds: row.engagement_seconds ?? 0, sessions: row.value }))}
-                  </TableCell>
+                  <TableCell className={`${NUM} pr-4`}>{formatSeconds(rowSeconds(row))}</TableCell>
                 )}
               </TableRow>
             );
@@ -147,7 +176,6 @@ export function RowsTable({
   cache: Map<string, Ga4Rows>;
 }) {
   const [kind, setKind] = useState<Ga4RowKind>(kinds[0]);
-  const [order, setOrder] = useState<Order>("count");
   // サイトを1つも選んでいなければ取らない
   const url = query !== null && sites.length > 0 ? selectedUrl(`${endpoint}/rows`, { kind }, sites, String(query)) : null;
   const { data, error } = useCachedData<Ga4Rows>(url, cache, refresh);
@@ -157,12 +185,9 @@ export function RowsTable({
       title={title}
       note={kind === "page" ? "PV の多いページ" : undefined}
       controls={
-        <>
-          {kinds.length > 1 && (
-            <Segmented label="表" options={kinds.map((k) => ({ value: k, label: KIND_TEXT[k].label }))} value={kind} onChange={setKind} />
-          )}
-          {hasCompare && <OrderSwitch order={order} onChange={setOrder} />}
-        </>
+        kinds.length > 1 && (
+          <Segmented label="表" options={kinds.map((k) => ({ value: k, label: KIND_TEXT[k].label }))} value={kind} onChange={setKind} />
+        )
       }
     >
       {sites.length === 0 ? (
@@ -173,7 +198,6 @@ export function RowsTable({
         <RowList
           kind={kind}
           rows={data.rows}
-          order={hasCompare ? order : "count"}
           sites={sites}
           colors={colors}
           hasCompare={hasCompare}

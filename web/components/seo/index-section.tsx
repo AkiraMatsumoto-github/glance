@@ -5,8 +5,9 @@ import { useState } from "react";
 import { Segmented } from "@/components/segmented";
 import { SiteName } from "@/components/site-name";
 import { SelectPrompt } from "@/components/site-selection";
+import { type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
 import { DateLineChart, type DateRow } from "@/components/date-line-chart";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCompact, formatDate, formatNumber, formatPercent } from "@/lib/format";
 import type { SeoEngine, SeoSite } from "@/lib/types";
 import { NUM } from "@/lib/utils";
@@ -19,9 +20,20 @@ import { NUM } from "@/lib/utils";
 type CrawlMetric = "indexed" | "crawled" | "errors";
 const CRAWL_LABELS: Record<CrawlMetric, string> = { indexed: "インデックス数", crawled: "クロール数", errors: "クロールエラー" };
 
-function ratio(indexed: number | null, sitemap: number | null): string {
-  return indexed !== null && sitemap ? formatPercent(indexed / sitemap) : "—";
+function ratioOf(indexed: number | null, sitemap: number | null): number | null {
+  return indexed !== null && sitemap ? indexed / sitemap : null;
 }
+
+function ratio(indexed: number | null, sitemap: number | null): string {
+  const value = ratioOf(indexed, sitemap);
+  return value === null ? "—" : formatPercent(value);
+}
+
+const COLUMNS: Record<string, SortColumn<SeoSite>> = {
+  sitemap: { value: (s) => s.index.sitemap_urls },
+  indexed: { value: (s) => s.index.indexed },
+  ratio: { value: (s) => ratioOf(s.index.indexed, s.index.sitemap_urls) },
+};
 
 export function IndexSection({
   engine,
@@ -33,6 +45,11 @@ export function IndexSection({
   colors: Map<number, string>;
 }) {
   const [crawlMetric, setCrawlMetric] = useState<CrawlMetric>("indexed");
+  // 見出しで並べ替える（初めはサイトの並び順。合計の行は、いつも最後）
+  const { sorter, sort } = useSort<SeoSite>(
+    { ...COLUMNS, site: { value: (s) => siteOrder(sites, s.site_id), first: "asc" } },
+    "site",
+  );
   // 合計には、サイトマップの URL とインデックスの両方がそろったサイトだけを足す
   // （片方だけのサイトを入れると、割合がずれる。Bing だけ連携してサイトマップを読めないサイトなど）
   const complete = sites.flatMap(({ index }) =>
@@ -73,14 +90,22 @@ export function IndexSection({
           <Table className="min-w-[560px]">
             <TableHeader>
               <TableRow>
-                <TableHead className="pl-4">サイト</TableHead>
-                <TableHead className={NUM}>サイトマップの URL</TableHead>
-                <TableHead className={NUM}>{engine === "google" ? "検索に出たページ（imp 1回以上）" : "インデックス数"}</TableHead>
-                <TableHead className={`${NUM} pr-4`}>割合</TableHead>
+                <SortHead column="site" sorter={sorter} className="pl-4">
+                  サイト
+                </SortHead>
+                <SortHead column="sitemap" sorter={sorter} className={NUM}>
+                  サイトマップの URL
+                </SortHead>
+                <SortHead column="indexed" sorter={sorter} className={NUM}>
+                  {engine === "google" ? "検索に出たページ（imp 1回以上）" : "インデックス数"}
+                </SortHead>
+                <SortHead column="ratio" sorter={sorter} className={`${NUM} pr-4`}>
+                  割合
+                </SortHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sites.map((site) => {
+              {sort(sites).map((site) => {
                 const index = site.index;
                 return (
                   <TableRow key={site.site_id}>

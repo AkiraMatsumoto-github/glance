@@ -43,6 +43,13 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_role("cell", name="Googlebot-Image/1.0")).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
+    # 見出しを押すと、その列で並べ替える（2026-12-01 利用者の決定）。初めは合計の多い順で、もう一度押すと逆向き
+    total = crawlers.get_by_role("columnheader", name="合計")
+    expect(total).to_have_attribute("aria-sort", "descending")
+    total.get_by_role("button").click()
+    expect(total).to_have_attribute("aria-sort", "ascending")
+    crawlers.get_by_role("columnheader", name="クローラー").get_by_role("button").click()
+    expect(crawlers.get_by_role("columnheader", name="クローラー")).to_have_attribute("aria-sort", "ascending")
     # 上のカードで外したサイトは、クローラーの表の列と合計、押したときの中身から外れる（2026-11-30 利用者の依頼）
     expect(crawlers.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
     _site_card(page, "デモサイト A").click()
@@ -120,6 +127,13 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     period.select_option("last_7_days")
     _idle(page)
     expect(hourly).to_have_attribute("aria-pressed", "true")
+    # 表は見出しで並べ替える（多い順・増えた順の切り替えは無い）。「前と比べて」は差の大きい順から
+    landing = page.locator("section").filter(has=page.get_by_role("heading", name="ページ", exact=True))
+    expect(landing.get_by_role("columnheader", name="セッション")).to_have_attribute("aria-sort", "descending")
+    change = landing.get_by_role("columnheader", name="前と比べて")
+    change.get_by_role("button").click()
+    expect(change).to_have_attribute("aria-sort", "descending")
+    expect(landing.get_by_role("columnheader", name="セッション")).to_have_attribute("aria-sort", "none")
     # ページ・国・イベントの表は、上のカードで選んだサイトだけで作る（2026-12-01 利用者の依頼）。2つ以上ならサイトの列を出す。
     # 国は日本語の名前で出す
     others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))

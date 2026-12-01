@@ -1,5 +1,5 @@
 import { formatCompact, formatDayTick, formatDuration, formatHourTick, formatNumber } from "@/lib/format";
-import { formatCountChange, formatDiff } from "@/lib/metrics";
+import { changeValue, formatChangeValue, formatCountChange, formatDiff } from "@/lib/metrics";
 import type { Bucket, Ga4Counts, Ga4Language, Ga4Totals } from "@/lib/types";
 
 // GA4 の画面の指標の計算と書き方（docs/01_design/screen_design.md §10）
@@ -76,7 +76,15 @@ export function trendTick(bucket: Bucket, times: string[]): (iso: string) => str
   return bucket === "hour" && days <= 1 ? formatHourTick : formatDayTick;
 }
 
-// 比べる期間との差。数は増減率、滞在時間は秒の差。比べないときは null
+// 表の「前と比べて」（流入の表）。数は差（+111）、滞在時間は秒の差（+5秒）。並べる値（changeValue）と同じ順になる。
+// 比べないとき・比べられないときは null
+export function formatMetricDiff(now: Ga4Counts, before: Ga4Counts | null, metric: Ga4Metric): string | null {
+  if (before === null) return null;
+  if (metric === "engagement_time") return formatSecondsChange(secondsPerSession(now), secondsPerSession(before));
+  return formatChangeValue(changeValue(now[metric], before[metric]));
+}
+
+// カードの「前と比べて」。数は増減率、滞在時間は秒の差。比べないときは null
 export function formatMetricChange(now: Ga4Counts, before: Ga4Counts | null, metric: Ga4Metric): string | null {
   if (before === null) return null;
   if (metric === "engagement_time") return formatSecondsChange(secondsPerSession(now), secondsPerSession(before));

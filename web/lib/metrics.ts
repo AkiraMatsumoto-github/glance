@@ -1,4 +1,12 @@
-import { formatDaySlot, formatDayTick, formatHourSlot, formatHourTick, formatPercent, formatSigned } from "@/lib/format";
+import {
+  formatDaySlot,
+  formatDayTick,
+  formatHourSlot,
+  formatHourTick,
+  formatNumber,
+  formatPercent,
+  formatSigned,
+} from "@/lib/format";
 import type { Bucket } from "@/lib/types";
 
 // 画面をまたいで使う、比べる期間との差・割合・区切りの書き方（アクセス・GA4）
@@ -32,9 +40,20 @@ export function formatDiff(now: number | null, before: number | null | undefined
   return formatSigned(now - before, digits, unit);
 }
 
-// 増えた順に並べるときの差。比べる期間に無かったものは、今の数をそのまま差にする
-export function growth(now: number, before: number | null): number {
-  return now - (before ?? now);
+// 「前と比べて」の列で並べるときの値。数の差で並べる（2026-12-01 利用者の決定。増減率で並べると、1→3 のような小さな行が
+// 上に来て、大きく動いた行が埋もれるため）。比べる期間に無かったもの（新しい。before が 0）は、今の数がそのまま差。
+// 比べないとき・比べられないとき・数が無いとき（null）は null（どちらの向きでも最後）
+export function changeValue(now: number | null, before: number | null | undefined): number | null {
+  return now === null || before === null || before === undefined ? null : now - before;
+}
+
+// 表の「前と比べて」の書き方（数の差。+111・-3・±0）。並べる値（changeValue）をそのまま出す（2026-12-01 利用者の決定。
+// 初めは増減率を出していて、差で並べると見た目と順番がずれた）。前の期間に無かった行も、今の数を「+509」のように出す。
+// 値が無ければ null（画面は「—」）。カードの数字は、今までどおり増減率（formatCountChange）
+export function formatChangeValue(diff: number | null): string | null {
+  if (diff === null) return null;
+  if (diff === 0) return "±0";
+  return `${diff > 0 ? "+" : "-"}${formatNumber(Math.abs(diff))}`;
 }
 
 // 区切りの書き方。目盛りは「14時」「11/23」、区切りは「11月29日（土）14時」「11月23日（日）」
