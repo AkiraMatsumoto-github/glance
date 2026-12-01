@@ -523,7 +523,7 @@ async def test_access_api(app: FastAPI, logged_in: AsyncClient, database_url: st
     item = await logged_in.get(f"/api/access/sites/{site['id']}/item", params={"kind": "agent", "value": key})
     assert item.status_code == 200 and item.json()["title"] == detail["agents"][0]["name"]
     crawlers = (await logged_in.get("/api/access/crawlers")).json()
-    assert crawlers["sites"] == [{"site_id": site["id"], "name": site["name"]}]
+    assert [s["site_id"] for s in crawlers["crawlers"][0]["sites"]] == [site["id"]]
     crawler_params = {"key": crawlers["crawlers"][0]["key"], "sites": [site["id"]]}
     crawler = await logged_in.get("/api/access/crawlers/item", params=crawler_params)
     assert crawler.status_code == 200
