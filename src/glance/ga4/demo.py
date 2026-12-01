@@ -49,7 +49,6 @@ class DemoSite:
 # サイトの名前は、ほかのデモと同じ「デモサイト A〜E」（glance/google/fake.py）。ID はサイト設定のデモと同じ並び
 _SESSIONS = [1500, 3600, 900, 420, 60]
 SITES = [DemoSite(i + 1, name, n) for i, ((_, name), n) in enumerate(zip(DEMO_SITES, _SESSIONS, strict=True))]
-SITE_BY_ID = {s.site_id: s for s in SITES}
 # ページのタイトル（サイト, パス）。本物と同じく、表に出す行だけに付ける
 TITLES = {(s.site_id, path): title for s in SITES for title, path in demo_pages(s.name)}
 
@@ -392,7 +391,7 @@ def _split_rows(site: DemoSite, kind: RowKind, r: Range, f: Conditions, base: fl
 
 def demo_ga4_rows(
     kind: RowKind,
-    site_id: int | None,
+    site_ids: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
     language: str,
@@ -401,12 +400,9 @@ def demo_ga4_rows(
     start: date | None,
     end: date | None,
 ) -> Ga4Rows | None:
-    """表の行。site_id が None なら全サイト。無いサイトは None。"""
-    if site_id is None:
-        sites = SITES
-    elif site_id in SITE_BY_ID:
-        sites = [SITE_BY_ID[site_id]]
-    else:
+    """表の行。画面で選んだサイト（site_ids）だけで作る（本物と同じ）。無いサイトが入っていれば None。"""
+    sites = selected_sites(SITES, site_ids)
+    if sites is None:
         return None
     p = _periods(period, compare, now, start, end)
     f = Conditions(language, exclude_no_landing, now)

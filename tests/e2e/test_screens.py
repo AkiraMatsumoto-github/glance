@@ -120,13 +120,19 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     period.select_option("last_7_days")
     _idle(page)
     expect(hourly).to_have_attribute("aria-pressed", "true")
-    # 表は、全サイト（サイトの列あり）から1つのサイトに絞れる。国は日本語の名前で出す
+    # ページ・国・イベントの表は、上のカードで選んだサイトだけで作る（2026-12-01 利用者の依頼）。2つ以上ならサイトの列を出す。
+    # 国は日本語の名前で出す
     others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))
     expect(others.get_by_role("columnheader", name="サイト")).to_be_visible()
-    others.get_by_label("サイト", exact=True).select_option(label="デモサイト B")
+    expect(others.get_by_role("cell", name="デモサイト A").first).to_be_visible()
+    for name in ("デモサイト A", "デモサイト C", "デモサイト D", "デモサイト E"):
+        _site_card(page, name).click()
     _idle(page)
     expect(others.get_by_role("columnheader", name="サイト")).to_have_count(0)
     expect(others.get_by_role("cell", name="日本", exact=True)).to_be_visible()
+    # 1つも選ばなければ、表の代わりに「サイトを選んでください」
+    _site_card(page, "デモサイト B").click()
+    expect(others.get_by_text("サイトを選んでください。")).to_be_visible()
 
     # 設定は見るだけ（デモにはログアウトも無い）
     page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()

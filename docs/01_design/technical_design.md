@@ -375,10 +375,10 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
   - `languages`: 言語のフィルターで1つ選べる言語（期間のセッションの多い順）。
   - `channels[]`・`source_medium[]`（流入の表）: `{"key", "sites"}`。`key` はチャネル・参照元/メディア（GA4 の値のまま）。`sites[]` は `{"site_id", "page_views", "sessions", "engagement_seconds", "compare"}`（推移の区切りと同じ形。`compare` は比べる期間のそのサイトの同じ形の数で、比べない・比べられないときは `null`）。`sites` は全サイト（サイトの並び順。来ていなければ 0）。合計と「前と比べて」は返さず、画面が選んだサイトの数を足して出す（2026-11-30 利用者の依頼。初めは全サイトの `totals`・`compare_totals` を返していた）。行は、サイトごとのセッションの多い順に100件までを合わせたもので（どのサイトだけを選んでも、そのサイトの上位が欠けない）、全サイトのセッションの多い順に並べる。
   - `shares[]`: サイトごとの `{"site_id", "device", "new_vs_returning"}`（割合の帯）。どれも `[{"key", "sessions"}]`（多い順。`key` は GA4 の値のまま）。
-- `GET /api/demo/ga4/rows?kind=landing|page|country|event&site=`: `{"kind", "rows": [{"site_id", "key", "title", "value", "compare_value", "page_views", "engagement_seconds"}]}`。
-  - `site` を省くと全サイト。無いサイトは 404。
+- `GET /api/demo/ga4/rows?kind=landing|page|country|event&sites=1&sites=2`: `{"kind", "rows": [{"site_id", "key", "title", "value", "compare_value", "page_views", "engagement_seconds"}]}`。
+  - `sites` は画面で選んだサイト（1つ以上。省くと 422）で、表はそのサイトだけで作る（上のカードの選択と連動させる。2026-12-01 利用者の依頼。初めは `site` で全サイトか1つのサイトを選んでいた）。無いサイトが入っていれば 404。
   - `value` は、ランディングページ・国はセッション、閲覧ページは PV、イベントは回数。`page_views`・`engagement_seconds` はランディングページ・国だけ（ほかは `null`）。`key` はパス・国のコード（`JP` など。名前は画面で付ける）・イベント名。`title` はページのタイトル。
-  - 多い順に100件と、取り込みで上位300に入らなかった分を全サイトで足した `(その他)` の1行（`site_id` は `null`）。`compare_value` は、比べない・比べられないとき `null`、比べる期間に無ければ 0。タイトルは、ここに出す行だけに付ける。
+  - 多い順に100件と、取り込みで上位300に入らなかった分を選んだサイトで足した `(その他)` の1行（`site_id` は `null`）。`compare_value` は、比べない・比べられないとき `null`、比べる期間に無ければ 0。タイトルは、ここに出す行だけに付ける。
 - `GET /api/demo/ga4/flows/item?kind=channel|source_medium&key=&sites=1&sites=2&bucket=day|hour`: チャネル・参照元/メディアの行を押したときの中身。`{"bucket", "totals", "compare_totals", "sites": [{"site_id", "name", "series", "compare_series"}], "landing"}`。
   - `sites` は画面で選んだサイト（1つ以上。省くと 422）で、中身はどれもそのサイトだけで作る（表の行の、選んだサイトの数とそろえるため。2026-11-30 利用者の依頼）。無いサイトが入っていれば 404。
   - `totals` は選んだサイトの合計（`{"page_views", "sessions", "engagement_seconds"}`）。`series` は区切りごとの `{"time", "sessions"}`（区切りの決まりは `GET /api/demo/ga4` と同じ）。

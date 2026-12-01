@@ -45,7 +45,8 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
   const hasCompare = data?.compare != null;
-  const tables = { endpoint, query: params, sites: data?.sites ?? [], colors, hasCompare, refresh };
+  // ページ・国・イベントの表も、上のカードで選んだサイトだけで作る（2026-12-01 利用者の依頼）
+  const tables = { endpoint, query: params, sites: selected, colors, hasCompare, refresh };
   // 押したチャネル・参照元/メディアの行（中身のダイアログ）
   const [openFlow, setOpenFlow] = useState<OpenFlow | null>(null);
 

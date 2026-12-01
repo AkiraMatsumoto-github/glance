@@ -375,7 +375,7 @@ async def ga4_rows(
     db: AsyncSession,
     tenant_id: int,
     kind: RowKind,
-    site_id: int | None,
+    wanted: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
     language: str,
@@ -384,13 +384,13 @@ async def ga4_rows(
     start: date | None,
     end: date | None,
 ) -> Ga4Rows | None:
-    """表の行。site_id が None なら全サイト。GA4 を紐づけた自分の顧客のサイトでなければ None。"""
-    sites, p = await _context(db, tenant_id, period, compare, now, start, end)
+    """表の行。画面で選んだサイト（wanted）だけで作る（上のカードの選択と連動させる。2026-12-01 利用者の依頼）。
+    GA4 を紐づけた自分の顧客のサイトでない番号が入っていれば None。"""
+    all_sites, p = await _context(db, tenant_id, period, compare, now, start, end)
+    sites = selected_sites(all_sites, wanted)
+    if sites is None:
+        return None
     site_ids = [s.site_id for s in sites]
-    if site_id is not None:
-        if site_id not in site_ids:
-            return None
-        site_ids = [site_id]
     scope = await _scope(db, site_ids, p, language, exclude_no_landing)
     then = await _compare(db, scope, p)
     before = build.by_site(then.scope.site_ids, await _row_counts(db, kind, then.scope, then.r)) if then else {}

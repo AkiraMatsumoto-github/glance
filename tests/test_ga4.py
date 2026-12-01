@@ -96,7 +96,8 @@ async def test_demo_today_and_default(client: AsyncClient) -> None:
 
 
 async def test_demo_rows(client: AsyncClient) -> None:
-    body = (await client.get("/api/demo/ga4/rows?kind=landing")).json()
+    every = "sites=1&sites=2&sites=3&sites=4&sites=5"
+    body = (await client.get(f"/api/demo/ga4/rows?kind=landing&{every}")).json()
     rows = body["rows"]
     assert body["kind"] == "landing"
     assert len(rows) == TOP + 1
@@ -106,18 +107,23 @@ async def test_demo_rows(client: AsyncClient) -> None:
     assert {r["site_id"] for r in rows[:-1]} > {1, 2}
     assert rows[0]["title"] and rows[0]["page_views"] is not None and rows[0]["engagement_seconds"] is not None
     # ランディングページなしを除かなければ、(not set) の行が出る
-    with_no_landing = (await client.get("/api/demo/ga4/rows?kind=landing&exclude_no_landing=false")).json()
+    with_no_landing = (await client.get(f"/api/demo/ga4/rows?kind=landing&exclude_no_landing=false&{every}")).json()
     assert any(r["key"] == "(not set)" for r in with_no_landing["rows"])
     assert not any(r["key"] == "(not set)" for r in rows)
 
-    one = (await client.get("/api/demo/ga4/rows?kind=country&site=2&compare=none")).json()["rows"]
+    # 上のカードで選んだサイトだけで作る（2026-12-01 利用者の依頼）
+    one = (await client.get("/api/demo/ga4/rows?kind=country&sites=2&compare=none")).json()["rows"]
     assert {r["site_id"] for r in one} == {2}
     assert one[0]["key"] == "JP" and one[0]["compare_value"] is None
-    events = (await client.get("/api/demo/ga4/rows?kind=event&site=1")).json()["rows"]
+    picked = (await client.get("/api/demo/ga4/rows?kind=landing&sites=2&sites=4")).json()["rows"]
+    assert {r["site_id"] for r in picked} == {2, 4, None}
+    events = (await client.get("/api/demo/ga4/rows?kind=event&sites=1")).json()["rows"]
     assert events[0]["page_views"] is None and events[0]["title"] is None
 
-    assert (await client.get("/api/demo/ga4/rows?kind=landing&site=9")).status_code == 404
-    assert (await client.get("/api/demo/ga4/rows?kind=items")).status_code == 422
+    # 選ばないと断る。無いサイトが入っていれば、無いのと同じ
+    assert (await client.get("/api/demo/ga4/rows?kind=landing")).status_code == 422
+    assert (await client.get("/api/demo/ga4/rows?kind=landing&sites=1&sites=9")).status_code == 404
+    assert (await client.get("/api/demo/ga4/rows?kind=items&sites=1")).status_code == 422
 
 
 
@@ -286,7 +292,7 @@ async def _imported(app: FastAPI, client: AsyncClient, monkeypatch: pytest.Monke
 
 
 async def test_real_needs_login(client: AsyncClient) -> None:
-    for url in ("/api/ga4", "/api/ga4/rows?kind=landing", "/api/ga4/flows/item?kind=channel&key=Direct&sites=1"):
+    for url in ("/api/ga4", "/api/ga4/rows?kind=landing&sites=1", "/api/ga4/flows/item?kind=channel&key=Direct&sites=1"):
         assert (await client.get(url)).status_code == 401
 
 
@@ -362,7 +368,7 @@ async def test_real_compare_only_imported_sites(
     assert one["compare_totals"] is not None and one["compare_series"] is not None
     assert two["compare_totals"] is None and two["compare_series"] is None
     assert all([s["compare"] is not None for s in c["sites"]] == [True, False] for c in body["channels"])
-    rows = (await logged_in.get(f"/api/ga4/rows?kind=landing&{query}")).json()["rows"]
+    rows = (await logged_in.get(f"/api/ga4/rows?kind=landing&{query}&sites={first['id']}&sites={second['id']}")).json()["rows"]
     assert {r["site_id"] for r in rows if r["compare_value"] is None} == {second["id"]}
     assert all(r["compare_value"] is not None for r in rows if r["site_id"] == first["id"])
     url = "/api/ga4/flows/item"
@@ -379,14 +385,17 @@ async def test_real_compare_only_imported_sites(
 
 async def test_real_rows_and_flow(app: FastAPI, logged_in: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
     first, second = await _imported(app, logged_in, monkeypatch)
-    landing = (await logged_in.get(f"/api/ga4/rows?kind=landing&site={first['id']}&language=all")).json()["rows"]
+    both = f"sites={first['id']}&sites={second['id']}"
+    landing = (await logged_in.get(f"/api/ga4/rows?kind=landing&sites={first['id']}&language=all")).json()["rows"]
     assert {r["key"] for r in landing} == {"/", "/glossary/wms/", "/news/2024-problem/", "/tools/倉庫/"}
     # タイトルはページの表から付ける（ダミーは2つのタイトル）
     assert all(r["title"] for r in landing) and all(r["site_id"] == first["id"] for r in landing)
-    pages = (await logged_in.get("/api/ga4/rows?kind=page&language=all")).json()["rows"]
+    pages = (await logged_in.get(f"/api/ga4/rows?kind=page&language=all&{both}")).json()["rows"]
     assert {r["site_id"] for r in pages} == {first["id"], second["id"]} and pages[0]["page_views"] is None
-    assert [r["key"] for r in (await logged_in.get("/api/ga4/rows?kind=country&language=all")).json()["rows"]][:1] in (["JP"], ["US"])
-    assert (await logged_in.get("/api/ga4/rows?kind=landing&site=999")).status_code == 404
+    countries = (await logged_in.get(f"/api/ga4/rows?kind=country&language=all&{both}")).json()["rows"]
+    assert [r["key"] for r in countries][:1] in (["JP"], ["US"])
+    # 自分の顧客の GA4 のサイトでない番号が入っていれば、無いのと同じ
+    assert (await logged_in.get(f"/api/ga4/rows?kind=landing&sites={first['id']}&sites=999")).status_code == 404
 
     url = "/api/ga4/flows/item"
     item = (await logged_in.get(url, params={"kind": "channel", "key": "Direct", "sites": [first["id"]], "language": "all"})).json()

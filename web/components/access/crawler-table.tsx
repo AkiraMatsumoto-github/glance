@@ -11,7 +11,7 @@ import { Stat } from "@/components/selectable-card";
 import { selectedSum } from "@/components/site-selection";
 import { SiteTrend } from "@/components/trend-section";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { itemUrl } from "@/lib/api";
+import { selectedUrl } from "@/lib/api";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import { formatCompact, formatNumber } from "@/lib/format";
 import type { AccessCrawlers, CrawlerCounts, CrawlerItem } from "@/lib/types";
@@ -147,7 +147,7 @@ export function CrawlerDialog({
 }) {
   return (
     <DataDialog<CrawlerItem>
-      url={open ? itemUrl(`${endpoint}/crawlers/item`, { key: open }, sites, query) : null}
+      url={open ? selectedUrl(`${endpoint}/crawlers/item`, { key: open }, sites, query) : null}
       size="lg"
       title={(item) => item?.title ?? ""}
       description={(item) => (item ? item.bots.join("、") : "クローラー")}

@@ -46,9 +46,9 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   return data as T;
 }
 
-// 行を押したときの中身を聞く URL。params は行の印（key など）、query は画面全体の条件。画面で選んだサイトを
-// sites=1&sites=2 で添えて、中身を表と同じサイトの数で出させる（アクセスのクローラー・GA4 の流入）
-export function itemUrl(path: string, params: Record<string, string>, sites: { site_id: number }[], query: string): string {
+// 上のカードで選んだサイトだけで作る API の URL（GA4 のページ・国・イベントの表、行を押したときの中身）。params は表の種類・
+// 行の印（key など）、query は画面全体の条件。選んだサイトを sites=1&sites=2 で添える
+export function selectedUrl(path: string, params: Record<string, string>, sites: { site_id: number }[], query: string): string {
   const picked = sites.map((s) => `sites=${s.site_id}`).join("&");
   return `${path}?${new URLSearchParams(params)}&${picked}&${query}`;
 }

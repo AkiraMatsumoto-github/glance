@@ -7,7 +7,7 @@ import { RowList } from "@/components/ga4/rows-table";
 import { Stat } from "@/components/selectable-card";
 import { type Order, OrderSwitch } from "@/components/table-parts";
 import { SiteTrend } from "@/components/trend-section";
-import { itemUrl } from "@/lib/api";
+import { selectedUrl } from "@/lib/api";
 import { formatCompact, formatNumber } from "@/lib/format";
 import { formatMetricChange, formatSeconds, secondsPerSession, trendTick } from "@/lib/ga4-metrics";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
@@ -59,7 +59,7 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
           sites={item.sites}
           colors={colors}
           hasCompare={hasCompare}
-          showSite
+          showSite={item.sites.length > 1}
         />
       </DialogBlock>
     </div>
@@ -83,7 +83,7 @@ export function FlowDialog({
 }) {
   return (
     <DataDialog<FlowItem>
-      url={open ? itemUrl(`${endpoint}/flows/item`, { kind: open.kind, key: open.key }, sites, query) : null}
+      url={open ? selectedUrl(`${endpoint}/flows/item`, { kind: open.kind, key: open.key }, sites, query) : null}
       size="xl"
       title={() => open?.key ?? ""}
       description={() => (open ? KIND_LABELS[open.kind] : "")}
