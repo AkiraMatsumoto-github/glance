@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 
 from glance.ga4.schemas import (
     FlowItem,
+    Ga4PeriodName,
     FlowRow,
     FlowSite,
     Ga4,
@@ -28,7 +29,7 @@ from glance.ga4.schemas import (
 )
 from glance.ga4_data import HOURLY_DAYS, NOT_SET, OTHER, hourly_first_day
 from glance.jst import HOURS_PER_DAY, day_start
-from glance.periods import CompareName, PeriodError, PeriodName, Range, resolve_compare, resolve_period
+from glance.periods import CompareName, PeriodError, Range, resolve_compare, resolve_period
 from glance.report import TOP, Bucket, Span
 
 JAPANESE = "Japanese"  # GA4 の言語（language）の、日本語の値
@@ -58,10 +59,14 @@ def default_data_until(today: date) -> date:
 class Periods:
     """画面の期間（SEO と同じ解釈。glance/periods.py）。"""
 
-    today: date
-    data_until: date | None  # 取り込んだ数字がある最終日（今日は途中なので昨日まで）。まだ何も無ければ None
+    now: datetime  # 日本時間
+    data_until: date | None  # 丸1日の数字がある最終日（今日は途中なので昨日まで）。まだ何も無ければ None
     current: Range
     before: Range | None  # 比べる期間（比べないときは None）
+
+    @property
+    def today(self) -> date:
+        return self.now.date()
 
     @property
     def ranges(self) -> list[Range]:
@@ -70,30 +75,38 @@ class Periods:
 
 
 def periods(
-    period: PeriodName, compare: CompareName, today: date, latest: date | None, start: date | None, end: date | None
+    period: Ga4PeriodName, compare: CompareName, now: datetime, latest: date | None, start: date | None, end: date | None
 ) -> Periods:
-    """latest は、取り込んだ数字がある最終日（デモは default_data_until）。期間は、それ（まだ何も無ければ昨日）で決める。"""
+    """latest は、取り込んだ数字がある最終日（デモは default_data_until）。今日のほかの期間は、それ（まだ何も無ければ昨日）までで
+    決める（過去7日・過去28日は前日まで。2026-12-01 利用者の決定）。今日は、今日（途中）の1日。"""
+    today = now.date()
     until = None if latest is None else min(latest, default_data_until(today))
-    current = resolve_period(period, until or default_data_until(today), start, end)
-    return Periods(today, until, current, resolve_compare(compare, period, current))
+    if period == "today":
+        current = Range(today, today)
+    else:
+        current = resolve_period(period, until or default_data_until(today), start, end)
+    return Periods(now, until, current, resolve_compare(compare, period, current))
 
 
 def check_bucket(bucket: Bucket, p: Periods) -> None:
-    """1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（直近 HOURLY_DAYS 日）の中のときだけ。"""
+    """1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（昨日までの HOURLY_DAYS 日と今日）の中のときだけ。"""
     if bucket == "hour" and any(r.start < hourly_first_day(p.today) for r in p.ranges):
-        raise PeriodError(f"1時間ごとは、比べる期間も含めて直近{HOURLY_DAYS}日の中で選んでください")
+        raise PeriodError(f"1時間ごとは、比べる期間も含めて、昨日までの{HOURLY_DAYS}日と今日の中で選んでください")
 
 
-def bucket_starts(r: Range, bucket: Bucket) -> list[datetime]:
-    """期間の区切りの始まり（日本時間）。"""
+def bucket_starts(r: Range, bucket: Bucket, now: datetime) -> list[datetime]:
+    """期間の区切りの始まり（日本時間）。今（now）より後に始まる区切りは入れない（今日のまだ来ていない時間を 0 で出さない）。"""
     if bucket == "day":
-        return [day_start(d) for d in r.dates()]
-    return [day_start(d) + timedelta(hours=hour) for d in r.dates() for hour in range(HOURS_PER_DAY)]
+        starts = [day_start(d) for d in r.dates()]
+    else:
+        starts = [day_start(d) + timedelta(hours=hour) for d in r.dates() for hour in range(HOURS_PER_DAY)]
+    return [at for at in starts if at <= now]
 
 
 def overview(
     p: Periods,
     bucket: Bucket,
+    fetched_at: datetime | None,
     languages: list[str],
     sites: list[Ga4Site],
     channels: list[FlowRow],
@@ -105,6 +118,7 @@ def overview(
         compare=Span.of(p.before) if p.before else None,
         bucket=bucket,
         data_until=p.data_until,
+        fetched_at=fetched_at,
         hourly_from=hourly_first_day(p.today),
         languages=languages,
         sites=sites,

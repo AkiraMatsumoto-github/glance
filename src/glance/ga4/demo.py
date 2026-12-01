@@ -2,7 +2,8 @@
 
 ここで作るのは数だけで、期間（glance/periods.py）と応答の組み立て（glance/ga4/build.py）は本物と共通。
 数字はサイト・日付から決まり、同じ条件なら同じ数字になる。言語のフィルターと「ランディングページなしを除く」は、
-言語・ランディングページなしの割合で数を減らして表す。DB・Google・利用者のデータには触れない。
+言語・ランディングページなしの割合で数を減らして表す。今日は、今までの時間の分だけ（本物と同じく途中の数）。
+DB・Google・利用者のデータには触れない。
 """
 
 import random
@@ -16,6 +17,7 @@ from glance.ga4 import build
 from glance.ga4.build import Periods, RowCount, language_matches
 from glance.ga4.schemas import (
     FlowItem,
+    Ga4PeriodName,
     FlowKind,
     FlowPoint,
     FlowRow,
@@ -32,7 +34,8 @@ from glance.ga4.schemas import (
 from glance.ga4_data import NOT_SET, OTHER
 from glance.google.fake import DEMO_SITES
 from glance.ids import selected_sites
-from glance.periods import CompareName, PeriodName, Range
+from glance.jst import HOURS_PER_DAY
+from glance.periods import CompareName, Range
 from glance.report import Bucket
 
 
@@ -102,14 +105,29 @@ GROWTH = (0.85, 1.15)  # 行ごと・期間ごとの増え方の幅（増えた�
 
 
 @dataclass(frozen=True)
-class Filter:
+class Conditions:
+    """デモの数を決める条件。言語のフィルター・「ランディングページなしを除く」と、今の時刻（今日は、今までの時間の分だけ）。"""
+
     language: str  # build.language_matches の choice
     exclude_no_landing: bool
+    now: datetime  # 日本時間
 
     def share(self) -> float:
         """フィルターで残るセッションの割合。"""
         language = sum(share for name, share in LANGUAGES if language_matches(self.language, name))
         return language * (1 - NO_LANDING if self.exclude_no_landing else 1)
+
+    def _hours(self, d: date) -> int:
+        """その日の、今までに始まった時間の数（今日のほかは丸1日）。"""
+        return self.now.hour + 1 if d == self.now.date() else HOURS_PER_DAY
+
+    def sessions(self, site: DemoSite, d: date) -> float:
+        """その日の、絞ったあとのセッション（今日は、今までの時間の分）。"""
+        return _day_sessions(site, d) * self.share() * sum(DIURNAL[: self._hours(d)]) / sum(DIURNAL)
+
+    def hour_share(self, at: datetime) -> float:
+        """その日の数のうち、その時間（at）の分の割合。"""
+        return DIURNAL[at.hour] / sum(DIURNAL[: self._hours(at.date())])
 
 
 def _day_sessions(site: DemoSite, d: date) -> float:
@@ -120,8 +138,8 @@ def _day_sessions(site: DemoSite, d: date) -> float:
     return site.sessions * week * trend * rng.uniform(1 - JITTER, 1 + JITTER)
 
 
-def _sessions(site: DemoSite, r: Range, f: Filter) -> float:
-    return sum(_day_sessions(site, d) for d in r.dates()) * f.share()
+def _sessions(site: DemoSite, r: Range, f: Conditions) -> float:
+    return sum(f.sessions(site, d) for d in r.dates())
 
 
 def _jitter(seed: str, base: float) -> float:
@@ -149,13 +167,12 @@ def _point(site: DemoSite, at: datetime, sessions: float) -> Ga4Point:
     )
 
 
-def _series(site: DemoSite, r: Range, bucket: Bucket, f: Filter) -> list[Ga4Point]:
-    starts = build.bucket_starts(r, bucket)
-    weights = sum(DIURNAL)
+def _series(site: DemoSite, r: Range, bucket: Bucket, f: Conditions) -> list[Ga4Point]:
+    starts = build.bucket_starts(r, bucket, f.now)
 
     def sessions(at: datetime) -> float:
-        day = _day_sessions(site, at.date()) * f.share()
-        return day if bucket == "day" else day * DIURNAL[at.hour] / weights
+        day = f.sessions(site, at.date())
+        return day if bucket == "day" else day * f.hour_share(at)
 
     return [_point(site, at, sessions(at)) for at in starts]
 
@@ -165,8 +182,8 @@ def _seconds(site: DemoSite, d: date) -> float:
     return _site_rate(site, "seconds", d, ENGAGEMENT_SECONDS)
 
 
-def _totals(site: DemoSite, r: Range, f: Filter) -> Ga4Totals:
-    days = {d: _day_sessions(site, d) * f.share() for d in r.dates()}
+def _totals(site: DemoSite, r: Range, f: Conditions) -> Ga4Totals:
+    days = {d: f.sessions(site, d) for d in r.dates()}
     sessions = sum(days.values())
     return Ga4Totals(
         page_views=round(sum(n * _pages_per_session(site, d) for d, n in days.items())),
@@ -176,7 +193,7 @@ def _totals(site: DemoSite, r: Range, f: Filter) -> Ga4Totals:
     )
 
 
-def _site(site: DemoSite, current: Range, before: Range | None, bucket: Bucket, f: Filter) -> Ga4Site:
+def _site(site: DemoSite, current: Range, before: Range | None, bucket: Bucket, f: Conditions) -> Ga4Site:
     return Ga4Site(
         site_id=site.site_id,
         name=site.name,
@@ -211,9 +228,9 @@ FLOW_SETS: dict[FlowKind, FlowSet] = {
 }
 
 
-def _flow_day(site: DemoSite, d: date, f: Filter, fs: FlowSet) -> dict[str, Ga4Counts]:
+def _flow_day(site: DemoSite, d: date, f: Conditions, fs: FlowSet) -> dict[str, Ga4Counts]:
     """その日の、チャネル・参照元/メディアごとの数。割合は、サイト・日ごとに少しずつ動かす。"""
-    sessions = _day_sessions(site, d) * f.share()
+    sessions = f.sessions(site, d)
     counts: dict[str, Ga4Counts] = defaultdict(Ga4Counts)
     for key, share, pages, seconds in fs.flows:
         n = sessions * _jitter(f"ga4:{fs.kind}:{site.site_id}:{key}:{d.isoformat()}", share)
@@ -228,7 +245,7 @@ def _flow_day(site: DemoSite, d: date, f: Filter, fs: FlowSet) -> dict[str, Ga4C
     return counts
 
 
-def _flows(site: DemoSite, r: Range, f: Filter, fs: FlowSet) -> dict[str, Ga4Counts]:
+def _flows(site: DemoSite, r: Range, f: Conditions, fs: FlowSet) -> dict[str, Ga4Counts]:
     """期間の、チャネル・参照元/メディアごとの数。"""
     counts: dict[str, Ga4Counts] = defaultdict(Ga4Counts)
     for d in r.dates():
@@ -237,7 +254,7 @@ def _flows(site: DemoSite, r: Range, f: Filter, fs: FlowSet) -> dict[str, Ga4Cou
     return counts
 
 
-def _flow_rows(r: Range, before: Range | None, f: Filter, fs: FlowSet) -> list[FlowRow]:
+def _flow_rows(r: Range, before: Range | None, f: Conditions, fs: FlowSet) -> list[FlowRow]:
     return build.flow_rows(
         [s.site_id for s in SITES],
         {s.site_id: _flows(s, r, f, fs) for s in SITES},
@@ -245,13 +262,12 @@ def _flow_rows(r: Range, before: Range | None, f: Filter, fs: FlowSet) -> list[F
     )
 
 
-def _flow_series(site: DemoSite, r: Range, bucket: Bucket, f: Filter, fs: FlowSet, key: str) -> list[FlowPoint]:
+def _flow_series(site: DemoSite, r: Range, bucket: Bucket, f: Conditions, fs: FlowSet, key: str) -> list[FlowPoint]:
     """1つのチャネル・参照元/メディアの、区切りごとのセッション。1時間ごとは、その日の数を時刻ごとの多さで分ける。"""
     days = {d: _flow_day(site, d, f, fs).get(key, Ga4Counts()).sessions for d in r.dates()}
-    weights = sum(DIURNAL)
     return [
-        FlowPoint(time=at, sessions=days[at.date()] if bucket == "day" else round(days[at.date()] * DIURNAL[at.hour] / weights))
-        for at in build.bucket_starts(r, bucket)
+        FlowPoint(time=at, sessions=days[at.date()] if bucket == "day" else round(days[at.date()] * f.hour_share(at)))
+        for at in build.bucket_starts(r, bucket, f.now)
     ]
 
 
@@ -263,32 +279,33 @@ def _split(site: DemoSite, name: str, sessions: float, shares: list[tuple[str, f
     return {key: round(sessions * w / total) for key, w in weights.items()}
 
 
-def _site_shares(site: DemoSite, r: Range, f: Filter) -> SiteShares:
+def _site_shares(site: DemoSite, r: Range, f: Conditions) -> SiteShares:
     sessions = _sessions(site, r, f)
     return build.site_shares(site.site_id, _split(site, "device", sessions, DEVICES), _split(site, "visitor", sessions, VISITORS))
 
 
-def _periods(period: PeriodName, compare: CompareName, today: date, start: date | None, end: date | None) -> Periods:
-    """デモは、いつも昨日まで数字がある。"""
-    return build.periods(period, compare, today, build.default_data_until(today), start, end)
+def _periods(period: Ga4PeriodName, compare: CompareName, now: datetime, start: date | None, end: date | None) -> Periods:
+    """デモは、いつも昨日まで（と今日の今まで）数字がある。"""
+    return build.periods(period, compare, now, build.default_data_until(now.date()), start, end)
 
 
 def demo_ga4(
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    p = _periods(period, compare, today, start, end)
+    p = _periods(period, compare, now, start, end)
     build.check_bucket(bucket, p)
-    f = Filter(language, exclude_no_landing)
+    f = Conditions(language, exclude_no_landing, now)
     return build.overview(
         p,
         bucket,
+        now,  # デモは、いつも今取り込んだ形
         [name for name, _ in LANGUAGES],
         [_site(s, p.current, p.before, bucket, f) for s in SITES],
         _flow_rows(p.current, p.before, f, FLOW_SETS["channel"]),
@@ -308,7 +325,7 @@ class _Item:
     seconds: float | None  # セッションあたりのエンゲージメント時間（秒）（ランディングページ・国だけ）
 
 
-def _pages(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
+def _pages(site: DemoSite, kind: RowKind, f: Conditions) -> list[_Item]:
     """ランディングページ・閲覧ページ。上のページほど多い（1/順位）。"""
     pages = demo_pages(site.name)
     landing = kind == "landing"
@@ -334,7 +351,7 @@ def _pages(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
     return items
 
 
-def _items(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
+def _items(site: DemoSite, kind: RowKind, f: Conditions) -> list[_Item]:
     if kind in ("landing", "page"):
         return _pages(site, kind, f)
     if kind == "country":
@@ -350,12 +367,12 @@ def _items(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
     return [_Item(name, per_session, None, None) for name, per_session in EVENTS]
 
 
-def _counts(site: DemoSite, kind: RowKind, r: Range, f: Filter) -> list[RowCount]:
+def _counts(site: DemoSite, kind: RowKind, r: Range, f: Conditions) -> list[RowCount]:
     """サイト全体の表の行。"""
     return _split_rows(site, kind, r, f, _sessions(site, r, f) * (PAGES_PER_SESSION if kind == "page" else 1), "")
 
 
-def _split_rows(site: DemoSite, kind: RowKind, r: Range, f: Filter, base: float, seed: str) -> list[RowCount]:
+def _split_rows(site: DemoSite, kind: RowKind, r: Range, f: Conditions, base: float, seed: str) -> list[RowCount]:
     """base（期間のセッション・PV・回数）を、表の行に分ける。増え方は seed（流入の名前など）ごとに少しずつ違う。"""
     out = []
     for item in _items(site, kind, f):
@@ -376,11 +393,11 @@ def _split_rows(site: DemoSite, kind: RowKind, r: Range, f: Filter, base: float,
 def demo_ga4_rows(
     kind: RowKind,
     site_id: int | None,
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> Ga4Rows | None:
@@ -391,8 +408,8 @@ def demo_ga4_rows(
         sites = [SITE_BY_ID[site_id]]
     else:
         return None
-    p = _periods(period, compare, today, start, end)
-    f = Filter(language, exclude_no_landing)
+    p = _periods(period, compare, now, start, end)
+    f = Conditions(language, exclude_no_landing, now)
     before = p.before
     then = {s.site_id: _counts(s, kind, before, f) for s in sites} if before else {}
     result = build.rows(kind, [c for s in sites for c in _counts(s, kind, p.current, f)], then)
@@ -408,26 +425,26 @@ def demo_ga4_flow(
     kind: FlowKind,
     key: str,
     site_ids: list[int],
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> FlowItem | None:
     """チャネル・参照元/メディアの中身（サイトごとの推移と、そこから入ったランディングページ）。画面で選んだサイト（site_ids）
     だけで作る（表と同じサイトの数にするため）。期間に無い・無いサイトが入っていれば None。"""
-    p = _periods(period, compare, today, start, end)
+    p = _periods(period, compare, now, start, end)
     build.check_bucket(bucket, p)
     sites = selected_sites(SITES, site_ids)
     if sites is None:
         return None
-    f = Filter(language, exclude_no_landing)
+    f = Conditions(language, exclude_no_landing, now)
     fs = FLOW_SETS[kind]
     current, before = p.current, p.before
-    now = {s.site_id: _flows(s, current, f, fs).get(key, Ga4Counts()) for s in sites}
+    counts = {s.site_id: _flows(s, current, f, fs).get(key, Ga4Counts()) for s in sites}
     then = {s.site_id: _flows(s, before, f, fs).get(key, Ga4Counts()) for s in sites} if before else {}
     series = [
         FlowSite(
@@ -438,11 +455,11 @@ def demo_ga4_flow(
         )
         for s in sites
     ]
-    landing = [c for s in sites for c in _split_rows(s, "landing", current, f, now[s.site_id].sessions, key)]
+    landing = [c for s in sites for c in _split_rows(s, "landing", current, f, counts[s.site_id].sessions, key)]
     landing_before = (
         {s.site_id: _split_rows(s, "landing", before, f, then[s.site_id].sessions, key) for s in sites} if before else {}
     )
-    item = build.flow_item(bucket, series, now, then, landing, landing_before)
+    item = build.flow_item(bucket, series, counts, then, landing, landing_before)
     if item is not None:
         build.add_titles(item.landing, TITLES)
     return item

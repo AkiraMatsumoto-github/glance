@@ -8,8 +8,8 @@ import { Stat } from "@/components/selectable-card";
 import { type Order, OrderSwitch } from "@/components/table-parts";
 import { SiteTrend } from "@/components/trend-section";
 import { itemUrl } from "@/lib/api";
-import { formatCompact, formatDayTick, formatNumber } from "@/lib/format";
-import { formatMetricChange, formatSeconds, secondsPerSession } from "@/lib/ga4-metrics";
+import { formatCompact, formatNumber } from "@/lib/format";
+import { formatMetricChange, formatSeconds, secondsPerSession, trendTick } from "@/lib/ga4-metrics";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import type { FlowItem, FlowKind } from "@/lib/types";
 
@@ -26,8 +26,9 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
   const t = item.totals;
   const before = item.compare_totals;
   const hasCompare = before !== null;
-  // 目盛りは、1時間ごとでも日付（何日にもまたがるため。GA4 の推移と同じ）
+  // 目盛りは、1時間ごとでも日付（何日にもまたがるため。1日の中だけ（今日）は時刻。GA4 の推移と同じ）
   const { slot, unit } = bucketFormat(item.bucket);
+  const tick = trendTick(item.bucket, item.sites[0]?.series.map((p) => p.time) ?? []);
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap gap-x-8 gap-y-3">
@@ -47,7 +48,7 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
         colors={colors}
         time={(p) => p.time}
         value={(p) => p.sessions}
-        chart={{ title: "セッション", format: formatNumber, axisFormat: formatCompact, tickFormat: formatDayTick, headFormat: slot }}
+        chart={{ title: "セッション", format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
       />
 
       <DialogBlock title="ランディングページ" controls={hasCompare && <OrderSwitch order={order} onChange={setOrder} />}>

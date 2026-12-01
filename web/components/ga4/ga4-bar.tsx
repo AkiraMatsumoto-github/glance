@@ -1,18 +1,27 @@
 "use client";
 
-import { DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
+import { DATE_PERIODS, DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
 import { LabeledSelect } from "@/components/page-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { languageOptions } from "@/lib/ga4-metrics";
-import type { Ga4, Ga4Language } from "@/lib/types";
+import type { Ga4, Ga4Language, Ga4PeriodName } from "@/lib/types";
 
 // GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。期間・比べる・「更新」は SEO と共通の DatePeriodBar。
 // 言語と「ランディングページなしを除く」は画面全体（カード・推移・チャネル・内訳・表）に効く
 
-export type Ga4Filter = DateFilter & { language: Ga4Language; excludeNoLanding: boolean };
+export type Ga4Filter = DateFilter<Ga4PeriodName> & { language: Ga4Language; excludeNoLanding: boolean };
 
-// 言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い。2026-11-30 利用者の決定）
-export const DEFAULT_GA4_FILTER: Ga4Filter = { ...DEFAULT_DATE_FILTER, language: "japanese", excludeNoLanding: true };
+// 期間は、SEO と同じ選び方の前に「今日」（途中。取り直すのは「更新」を押したとき）を足す（2026-12-01 利用者の決定）
+const GA4_PERIODS: { value: Ga4PeriodName; label: string }[] = [{ value: "today", label: "今日" }, ...DATE_PERIODS];
+
+// 期間の初めは過去7日（前日までの7日）、言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い）
+// （2026-11-30・12-01 利用者の決定）
+export const DEFAULT_GA4_FILTER: Ga4Filter = {
+  ...DEFAULT_DATE_FILTER,
+  period: "last_7_days",
+  language: "japanese",
+  excludeNoLanding: true,
+};
 
 // 画面全体の条件の問い合わせ。指定の期間は、始まりと終わりがそろうまで取らない（null）
 export function ga4Params(filter: Ga4Filter): URLSearchParams | null {
@@ -44,6 +53,7 @@ export function Ga4Bar({
   return (
     <DatePeriodBar
       filter={filter}
+      periods={GA4_PERIODS}
       onChange={onChange}
       data={data}
       loading={loading}

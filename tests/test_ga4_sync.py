@@ -81,10 +81,10 @@ async def test_sync_fills_tables(app: FastAPI, logged_in: AsyncClient, database_
     await add_site(logged_in, "900000001")
     outcomes = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
     first = months_ago(TODAY, 0)
-    # 日ごとの表は今日まで、1時間ごとは直近14日の昨日まで（今日の分は自動では取らない）
+    # 日ごとの表は今日まで、1時間ごとは昨日までの14日と今日（今日は、取ったときまでの途中の数）
     assert [(o.table, o.start, o.end, o.error) for o in outcomes] == [
         *((t.name, first, TODAY, None) for t in DAILY_TABLES),
-        (HOURLY_TABLE, date(2026, 11, 6), date(2026, 11, 19), None),
+        (HOURLY_TABLE, date(2026, 11, 6), TODAY, None),
     ]
     assert db_query(database_url, "SELECT min(date), max(date) FROM ga4_totals") == [(date(2026, 11, 1), TODAY)]
     landing = {page for (page,) in db_query(database_url, "SELECT DISTINCT landing_page FROM ga4_totals")}
@@ -98,7 +98,7 @@ async def test_sync_fills_tables(app: FastAPI, logged_in: AsyncClient, database_
         assert pages == landing, table
     assert db_query(database_url, "SELECT DISTINCT period, breakdown, breakdown_value FROM ga4_users") == [("day", "total", "")]
     # 1時間ごとは24時間×日、ランディングページなしとそれ以外
-    assert db_query(database_url, "SELECT count(DISTINCT hour), count(DISTINCT no_landing) FROM ga4_hourly") == [(14 * 24, 2)]
+    assert db_query(database_url, "SELECT count(DISTINCT hour), count(DISTINCT no_landing) FROM ga4_hourly") == [(15 * 24, 2)]
     # 取得ログの紐づけ先は、プロパティ ID
     assert db_query(database_url, "SELECT DISTINCT target FROM sync_runs WHERE source = 'ga4'") == [("900000001",)]
 
@@ -107,12 +107,11 @@ async def test_sync_refetches_last_days(app: FastAPI, logged_in: AsyncClient, da
     await add_site(logged_in, "900000001")
     await make_syncer(app, at_noon(TODAY)).run({"ga4"})
     before = db_query(database_url, "SELECT count(*) FROM ga4_totals")
-    # 次の日は、取得済みの最終日の3日前から取り直す（入れ直すので、同じ日の行は増えない）。1時間ごとは、1時間ごとの表の
-    # 最終日（昨日の19日）の3日前から、新しい昨日（20日）まで
+    # 次の日は、取得済みの最終日の3日前から取り直す（入れ直すので、同じ日の行は増えない）。1時間ごとも同じ
     later = date(2026, 11, 21)
     [totals, *_rest, hourly] = await make_syncer(app, at_noon(later)).run({"ga4"})
     assert (totals.start, totals.end) == (date(2026, 11, 17), later)
-    assert (hourly.start, hourly.end) == (date(2026, 11, 16), TODAY)
+    assert (hourly.start, hourly.end) == (date(2026, 11, 17), later)
     [(per_day,)] = db_query(database_url, "SELECT count(*) FROM ga4_totals WHERE date = %s", (TODAY,))
     assert db_query(database_url, "SELECT count(*) FROM ga4_totals") == [(before[0][0] + per_day,)]
 
@@ -199,8 +198,8 @@ async def test_hourly_gap_is_filled_next_time(
     assert hourly.error and hourly.end == date(2026, 11, 9)
     google.fail_on = None
     [*_daily, hourly] = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
-    assert (hourly.start, hourly.end, hourly.error) == (date(2026, 11, 6), date(2026, 11, 19), None)
-    assert db_query(database_url, "SELECT count(DISTINCT hour) FROM ga4_hourly") == [(14 * 24,)]
+    assert (hourly.start, hourly.end, hourly.error) == (date(2026, 11, 6), TODAY, None)
+    assert db_query(database_url, "SELECT count(DISTINCT hour) FROM ga4_hourly") == [(15 * 24,)]
 
 
 async def test_new_table_is_filled_from_first_range(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:

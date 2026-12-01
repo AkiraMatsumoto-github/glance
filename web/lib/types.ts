@@ -71,6 +71,8 @@ export type Metric = "page_views" | "active_users";
 
 // 日付で数える画面（SEO・GA4）の期間と比べる期間（src/glance/periods.py）
 export type PeriodName = "last_7_days" | "last_28_days" | "this_month" | "last_month" | "custom";
+// GA4 の画面の期間。SEO と同じ選び方に、今日（途中）を足したもの（今日の数字があるのは GA4 だけ。2026-12-01 利用者の決定）
+export type Ga4PeriodName = PeriodName | "today";
 export type CompareName = "previous_period" | "previous_year" | "none";
 export type Span = { start: string; end: string };
 // 推移の区切り（アクセス・GA4）
@@ -243,7 +245,8 @@ export type Ga4 = {
   period: Span;
   compare: Span | null;
   bucket: Bucket;
-  data_until: string | null; // 取り込んだ数字がある最終日（今日は途中なので昨日まで）。本物で、まだ何も取り込んでいなければ null
+  data_until: string | null; // 丸1日の数字がある最終日（今日は途中なので昨日まで）。本物で、まだ何も取り込んでいなければ null
+  fetched_at: string | null; // 今日の数字を取り込んだ時刻（今日の数字は、この時刻までの途中の数）。まだ今日の分が無ければ null
   hourly_from: string; // 1時間ごとの数字がある最初の日（期間も比べる期間もこの日から後のときだけ、1時間ごとを選べる）
   languages: string[]; // 1つ選べる言語（期間のセッションの多い順）
   sites: Ga4Site[];

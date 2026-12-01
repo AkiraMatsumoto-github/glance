@@ -10,7 +10,8 @@ from glance.jst import day_start
 NOT_SET = "(not set)"  # GA4 の、値の無い行（ランディングページなし＝ページを見ていないセッションなど）。GA4 の値のまま
 OTHER = "(その他)"  # 上位に入らなかった分をまとめた行（ランディングページ・閲覧ページは、取り込みで上位300に入らなかった分）
 
-# 1時間ごとの表は、直近14日だけ持つ（直近7日を前の期間と比べられる長さ。2026-11-30 利用者の決定。初めは31日）
+# 1時間ごとの表は、昨日までの14日と今日だけ持つ（過去7日を前の期間と比べられる長さ。2026-11-30 利用者の決定。初めは31日。
+# 今日（途中）は 2026-12-01 から）
 HOURLY_DAYS = 14
 HOUR_FORMAT = "%Y%m%d%H"  # GA4 の dateHour
 
@@ -21,7 +22,7 @@ USERS_DAILY_TOTAL = (Ga4Users.period == USERS_PERIOD, Ga4Users.breakdown == USER
 
 
 def hourly_first_day(today: date) -> date:
-    """1時間ごとの数字がある最初の日（直近 HOURLY_DAYS 日。今日の分は持たないので、昨日までの14日）。"""
+    """1時間ごとの数字がある最初の日（昨日までの HOURLY_DAYS 日の初日。そこから今日まで持つ）。"""
     return today - timedelta(days=HOURLY_DAYS)
 
 

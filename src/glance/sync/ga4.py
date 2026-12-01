@@ -6,9 +6,10 @@
 - ランディングページは、日ごとに、全体の表のセッションの多い順に上位300と、残りを足した「(その他)」にまとめる。上位300は
   全体の表で決め、ランディングページを持つどの表も同じページを残す（(not set) はいつも残す。2026-11-30 利用者の決定）。
   閲覧ページは、PV の多い順に上位300と「(その他)」（タイトルは空）。
-- 1時間ごとの表は、日ごとの表とは別に、1時間ごとの表の取得済みの最終日の3日前から昨日まで（直近14日より前は取らない。
-  今日の分は自動では取らない。data_sources.md §2.1）。日ごとの表の範囲に合わせると、途中で止まった日が二度と埋まらなかった
-  （2026-12-01 のレビュー）。ランディングページなしのセッションとそれ以外を、2回に分けて取る。14日より前の行は消す。
+- 1時間ごとの表は、日ごとの表とは別に、1時間ごとの表の取得済みの最終日の3日前から今日まで（昨日までの14日より前は取らない。
+  data_sources.md §2.1）。日ごとの表の範囲に合わせると、途中で止まった日が二度と埋まらなかった（2026-12-01 のレビュー）。
+  今日の分は、日ごとの表と同じく、取ったときまでの途中の数（画面の「今日」。取り直すのは「更新」を押したとき。2026-12-01 利用者の決定）。
+  ランディングページなしのセッションとそれ以外を、2回に分けて取る。昨日までの14日より前の行は消す。
 - 文字列は、制御文字を除き、長さを切る（glance/sync/values.py の clip。そろえて同じになった行は足し合わせる）。
 - GA4 が一部の行を (other) にまとめた日は、取得ログの note に残す。
 - 紐づけた（サイトを追加した）利用者の許可で呼ぶ。プロパティは接続設定の紐づけ先（target。サイトのプロパティ ID）。
@@ -18,7 +19,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, func, select
@@ -287,12 +288,12 @@ class Ga4Sync:
         return span_days(resume_from(months_ago(self._today, FIRST_MONTHS), oldest), self._today)
 
     async def _hourly_days(self, site_id: int) -> list[date]:
-        """1時間ごとの表で取る日（古い順）。1時間ごとの表の取得済みの最終日の3日前から昨日まで。直近 HOURLY_DAYS 日より前は
-        取らない（まだ一度も取っていなければ、直近 HOURLY_DAYS 日の全部）。"""
+        """1時間ごとの表で取る日（古い順）。1時間ごとの表の取得済みの最終日の3日前から今日まで。昨日までの HOURLY_DAYS 日より前は
+        取らない（まだ一度も取っていなければ、その全部と今日）。"""
         async with self._sessions() as db:
             last = await db.scalar(select(func.max(Ga4Hourly.hour)).where(Ga4Hourly.site_id == site_id))
             latest = await last_fetched(db, site_id, HOURLY_TABLE, last.astimezone(JST).date() if last else None)
-        return span_days(resume_from(hourly_first_day(self._today), latest), self._today - timedelta(days=1))
+        return span_days(resume_from(hourly_first_day(self._today), latest), self._today)
 
     async def _day(self, site_id: int, property_id: str, client: GoogleClient, day: date) -> tuple[dict[str, int], bool]:
         """1日分の日ごとの表を全部取って入れ直す。表ごとの行数と、(other) にまとめられたかを返す。"""
@@ -332,7 +333,7 @@ class Ga4Sync:
         return len(values)
 
     async def _drop_old_hours(self, site_id: int) -> None:
-        """1時間ごとの表は、直近 HOURLY_DAYS 日だけ持つ。"""
+        """1時間ごとの表は、昨日までの HOURLY_DAYS 日と今日だけ持つ。"""
         async with self._sessions() as db:
             cutoff = day_start(hourly_first_day(self._today))
             await db.execute(delete(Ga4Hourly).where(Ga4Hourly.site_id == site_id, Ga4Hourly.hour < cutoff))

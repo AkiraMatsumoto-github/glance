@@ -1,6 +1,6 @@
-import { formatCompact, formatDuration, formatNumber } from "@/lib/format";
+import { formatCompact, formatDayTick, formatDuration, formatHourTick, formatNumber } from "@/lib/format";
 import { formatCountChange, formatDiff } from "@/lib/metrics";
-import type { Ga4Counts, Ga4Language, Ga4Totals } from "@/lib/types";
+import type { Bucket, Ga4Counts, Ga4Language, Ga4Totals } from "@/lib/types";
 
 // GA4 の画面の指標の計算と書き方（docs/01_design/screen_design.md §10）
 
@@ -67,6 +67,13 @@ export function formatMetricValue(value: number, metric: Ga4Metric): string {
 // 縦軸の目盛り
 export function formatMetricAxis(value: number, metric: Ga4Metric): string {
   return metric === "engagement_time" ? formatDuration(value) : formatCompact(value);
+}
+
+// 推移の目盛り（推移とチャネルの中身で共通）。1時間ごとでも、何日にもまたがるときは日付（時だけでは何日かわからない）。
+// 1日の中だけ（今日など）は時刻
+export function trendTick(bucket: Bucket, times: string[]): (iso: string) => string {
+  const days = new Set(times.map(formatDayTick)).size;
+  return bucket === "hour" && days <= 1 ? formatHourTick : formatDayTick;
 }
 
 // 比べる期間との差。数は増減率、滞在時間は秒の差。比べないときは null

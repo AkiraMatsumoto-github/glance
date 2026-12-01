@@ -1,6 +1,7 @@
 """日付で数える画面（SEO・GA4）の期間と比べる期間（screen_design.md §7・§10、api_design.md §1 の period・compare と同じ解釈）。
 
 期間の終わりは、そのソースのデータがある最終日（data_until）まで。デモと本物、SEO と GA4 で共通に使う。
+GA4 は、今日（途中）も選べる（TodayName。今日の数字があるのは GA4 だけ。2026-12-01 利用者の決定）。
 """
 
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from typing import Literal
 from glance.errors import AppError
 
 PeriodName = Literal["last_7_days", "last_28_days", "this_month", "last_month", "custom"]
+TodayName = Literal["today"]
 CompareName = Literal["previous_period", "previous_year", "none"]
 
 
@@ -85,19 +87,19 @@ def resolve_period(
     return current
 
 
-def resolve_compare(compare: CompareName, period: PeriodName, current: Range) -> Range | None:
+def resolve_compare(compare: CompareName, period: PeriodName | TodayName, current: Range) -> Range | None:
     try:
         return _compare(compare, period, current)
     except (OverflowError, ValueError) as e:  # 日付の範囲の外（期間の下限があるので、ふつうは起きない）
         raise PeriodError("比べる期間を決められません") from e
 
 
-def _compare(compare: CompareName, period: PeriodName, current: Range) -> Range | None:
+def _compare(compare: CompareName, period: PeriodName | TodayName, current: Range) -> Range | None:
     if compare == "none":
         return None
     if compare == "previous_year":
         return Range(_minus_year(current.start), _minus_year(current.end))
-    # 前の期間。今月・先月は前の月の全体、それ以外は直前の同じ日数
+    # 前の期間。今月・先月は前の月の全体、それ以外は直前の同じ日数（今日は昨日の1日。今日は途中なので、少なめに出る）
     if period in ("this_month", "last_month"):
         return _previous_month(current.start)
     end = current.start - timedelta(days=1)

@@ -645,6 +645,16 @@ async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: As
     assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": ["gsc"]}
     await app.state.auto_sync.wait()
 
+async def test_refresh_always_fetches_ga4(app: FastAPI, logged_in: AsyncClient) -> None:
+    # GA4 の「更新」は、取り終えていても毎回取り直す（今日の途中の数字を新しくするため。2026-12-01 利用者の決定）
+    await add_site(logged_in, "900000001")
+    await logged_in.post("/api/sync", json={})
+    await app.state.auto_sync.wait()
+    for _ in range(2):
+        assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).json() == {"running": ["ga4"]}
+        await app.state.auto_sync.wait()
+
+
 async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     # ほかの顧客のサイト（Search Console を紐づけ済み）は取らない
     other = other_tenant(database_url)

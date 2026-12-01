@@ -2,7 +2,8 @@
 
 応答の形（glance/ga4/schemas.py）と組み立て（glance/ga4/build.py）はデモ（glance/ga4/demo.py）と共通。ここで作るのは数だけ。
 - サイトは、GA4 を紐づけた（接続設定の紐づけ先がある）ものだけ。サイトの並び順。
-- data_until は、取り込んだ数字がある最終日（今日は途中なので昨日まで）。まだ何も無ければ None（期間は昨日で決める）。
+- data_until は、丸1日の数字がある最終日（今日は途中なので昨日まで）。まだ何も無ければ None（期間は昨日で決める）。
+  fetched_at は、今日の数字を取り込んだ時刻（今日の数字は、この時刻までの途中の数）。
 - 言語のフィルターは、期間に出てくる言語から build.language_matches で選んで絞る。「ランディングページなしを除く」は、
   ランディングページを持つ表は landing_page、1時間ごとの表は no_landing で絞る（閲覧ページ・ユーザー数は絞らない）。
 - 比べる期間の数は、比べる期間の初日より前から取り込んだ数字があるサイトだけで出す（ほかのサイトは「前と比べて」を出さない）。
@@ -30,6 +31,7 @@ from glance.db.models import (
     Ga4Hourly,
     Ga4Users,
     Site,
+    SyncRun,
 )
 from glance.ga4 import build
 from glance.ga4.build import Periods, RowCount
@@ -41,6 +43,7 @@ from glance.ga4.schemas import (
     FlowSite,
     Ga4,
     Ga4Counts,
+    Ga4PeriodName,
     Ga4Point,
     Ga4Row,
     Ga4Rows,
@@ -52,7 +55,7 @@ from glance.ga4_data import NOT_SET, USERS_DAILY_TOTAL, hours_between
 from glance.ids import selected_sites
 from glance.jst import JST, day_start
 from glance.page_titles import page_titles
-from glance.periods import CompareName, PeriodName, Range
+from glance.periods import CompareName, Range
 from glance.report import Bucket
 
 SOURCE_MEDIUM = " / "  # 参照元/メディアの名前（google / organic）。GA4 の表示と同じ形
@@ -128,7 +131,13 @@ FLOW_SOURCES: dict[FlowKind, _FlowSource] = {
 
 
 async def _context(
-    db: AsyncSession, tenant_id: int, period: PeriodName, compare: CompareName, today: date, start: date | None, end: date | None
+    db: AsyncSession,
+    tenant_id: int,
+    period: Ga4PeriodName,
+    compare: CompareName,
+    now: datetime,
+    start: date | None,
+    end: date | None,
 ) -> tuple[list[_Site], Periods]:
     found = await db.execute(
         select(Site.id, Site.name)
@@ -138,7 +147,17 @@ async def _context(
     )
     sites = [_Site(site_id, name) for site_id, name in found]
     latest = await db.scalar(select(func.max(Ga4DailyTotal.date)).where(Ga4DailyTotal.site_id.in_([s.site_id for s in sites])))
-    return sites, build.periods(period, compare, today, latest, start, end)
+    return sites, build.periods(period, compare, now, latest, start, end)
+
+
+async def _fetched_at(db: AsyncSession, site_ids: list[int], today: date) -> datetime | None:
+    """今日の数字を取り込んだ時刻（全体の表を今日まで取れた、いちばん新しい回の始まり）。まだ今日の分が無ければ None。"""
+    at = await db.scalar(
+        select(func.max(SyncRun.started_at)).where(
+            SyncRun.site_id.in_(site_ids), SyncRun.table_name == Ga4DailyTotal.__tablename__, SyncRun.end_date >= today
+        )
+    )
+    return at.astimezone(JST) if at else None
 
 
 async def _languages(db: AsyncSession, site_ids: list[int], ranges: Sequence[Range]) -> list[str]:
@@ -182,11 +201,12 @@ async def _buckets(
     scope: _Scope,
     r: Range,
     bucket: Bucket,
+    now: datetime,
     daily: list[ColumnElement[bool]],
     hourly: list[ColumnElement[bool]],
 ) -> dict[int, list[tuple[datetime, Ga4Counts]]]:
-    """サイトごとの、区切りごとの数（期間の全部の区切り。数の無い区切りは 0）。日ごとは model、1時間ごとは1時間ごとの表から。
-    daily・hourly は、さらに絞る条件（日ごとの表と1時間ごとの表。流入の中身のチャネルなど）。"""
+    """サイトごとの、区切りごとの数（期間の、今までに始まった全部の区切り。数の無い区切りは 0）。日ごとは model、
+    1時間ごとは1時間ごとの表から。daily・hourly は、さらに絞る条件（日ごとの表と1時間ごとの表。流入の中身のチャネルなど）。"""
     found: dict[int, dict[datetime, Ga4Counts]] = defaultdict(dict)
     if bucket == "day":
         days = await db.execute(
@@ -204,7 +224,7 @@ async def _buckets(
         )
         for site_id, hour, s, pv, sec in hours:
             found[site_id][hour.astimezone(JST)] = _counts(s, pv, sec)
-    starts = build.bucket_starts(r, bucket)
+    starts = build.bucket_starts(r, bucket, now)
     return {sid: [(at, found[sid].get(at, Ga4Counts())) for at in starts] for sid in scope.site_ids}
 
 
@@ -273,24 +293,24 @@ async def _shares(db: AsyncSession, scope: _Scope, r: Range, column: Instrumente
 async def ga4_report(
     db: AsyncSession,
     tenant_id: int,
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    sites, p = await _context(db, tenant_id, period, compare, today, start, end)
+    sites, p = await _context(db, tenant_id, period, compare, now, start, end)
     build.check_bucket(bucket, p)
     site_ids = [s.site_id for s in sites]
     scope = await _scope(db, site_ids, p, language, exclude_no_landing)
     then = await _compare(db, scope, p)
     totals = await _totals(db, scope, p.current)
-    series = await _buckets(db, Ga4DailyTotal, scope, p.current, bucket, [], [])
+    series = await _buckets(db, Ga4DailyTotal, scope, p.current, bucket, p.now, [], [])
     before_totals = await _totals(db, then.scope, then.r) if then else {}
-    before_series = await _buckets(db, Ga4DailyTotal, then.scope, then.r, bucket, [], []) if then else {}
+    before_series = await _buckets(db, Ga4DailyTotal, then.scope, then.r, bucket, p.now, [], []) if then else {}
 
     async def flow_rows(kind: FlowKind) -> list[FlowRow]:
         before = await _flows(db, then.scope, then.r, kind) if then else {}
@@ -301,6 +321,7 @@ async def ga4_report(
     return build.overview(
         p,
         bucket,
+        await _fetched_at(db, site_ids, p.today),
         await _languages(db, site_ids, [p.current]),
         [
             Ga4Site(
@@ -355,16 +376,16 @@ async def ga4_rows(
     tenant_id: int,
     kind: RowKind,
     site_id: int | None,
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> Ga4Rows | None:
     """表の行。site_id が None なら全サイト。GA4 を紐づけた自分の顧客のサイトでなければ None。"""
-    sites, p = await _context(db, tenant_id, period, compare, today, start, end)
+    sites, p = await _context(db, tenant_id, period, compare, now, start, end)
     site_ids = [s.site_id for s in sites]
     if site_id is not None:
         if site_id not in site_ids:
@@ -388,18 +409,18 @@ async def ga4_flow(
     kind: FlowKind,
     key: str,
     wanted: list[int],
-    period: PeriodName,
+    period: Ga4PeriodName,
     compare: CompareName,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
-    today: date,
+    now: datetime,
     start: date | None,
     end: date | None,
 ) -> FlowItem | None:
     """チャネル・参照元/メディアの中身。画面で選んだサイト（wanted）だけで作る（表と同じサイトの数にするため）。
     期間にセッションが無い・GA4 を紐づけた自分の顧客のサイトでない番号が入っていれば None。"""
-    all_sites, p = await _context(db, tenant_id, period, compare, today, start, end)
+    all_sites, p = await _context(db, tenant_id, period, compare, now, start, end)
     build.check_bucket(bucket, p)
     sites = selected_sites(all_sites, wanted)
     if sites is None:
@@ -411,7 +432,7 @@ async def ga4_flow(
     named = fs.daily == key
 
     async def series(s: _Scope, r: Range) -> dict[int, list[FlowPoint]]:
-        buckets = await _buckets(db, fs.model, s, r, bucket, [named], [fs.hourly == key])
+        buckets = await _buckets(db, fs.model, s, r, bucket, p.now, [named], [fs.hourly == key])
         return {sid: [FlowPoint(time=at, sessions=c.sessions) for at, c in points] for sid, points in buckets.items()}
 
     async def landing(s: _Scope, r: Range) -> dict[int, list[RowCount]]:

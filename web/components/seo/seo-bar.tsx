@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
+import { DATE_PERIODS, DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
 import { Segmented } from "@/components/segmented";
 import type { Seo, SeoEngine } from "@/lib/types";
 
@@ -36,6 +36,7 @@ export function SeoBar({
   return (
     <DatePeriodBar
       filter={filter}
+      periods={DATE_PERIODS}
       onChange={onChange}
       data={data}
       loading={loading}

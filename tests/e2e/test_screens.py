@@ -98,14 +98,25 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("参照元/メディア", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    # 1時間ごとは、比べる期間も直近14日に入るときだけ（直近28日は押せない。直近7日を前の期間と比べるときは押せる）
+    # 1時間ごとは、比べる期間も昨日までの14日と今日に入るときだけ（過去28日は押せない。過去7日（既定）を前の期間と
+    # 比べるときは押せる）
     hourly = page.get_by_role("button", name="1時間ごと")
+    period = page.get_by_label("期間", exact=True)
+    expect(period).to_have_value("last_7_days")
+    period.select_option("last_28_days")
+    _idle(page)
     expect(hourly).to_be_disabled()
-    page.get_by_label("期間", exact=True).select_option("last_7_days")
+    period.select_option("last_7_days")
     _idle(page)
     hourly.click()
     _idle(page)
     expect(hourly).to_have_attribute("aria-pressed", "true")
+    # 今日（途中）は、取り込んだ時刻を出す（2026-12-01 利用者の決定）
+    period.select_option("today")
+    _idle(page)
+    expect(page.get_by_text("に取り込んだデータ").first).to_be_visible()
+    period.select_option("last_7_days")
+    _idle(page)
     # 表は、全サイト（サイトの列あり）から1つのサイトに絞れる。国は日本語の名前で出す
     others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))
     expect(others.get_by_role("columnheader", name="サイト")).to_be_visible()

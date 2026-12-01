@@ -67,13 +67,32 @@ async def test_demo_hourly_only_within_hourly_days(client: AsyncClient) -> None:
     site = week["sites"][0]
     assert len(site["series"]) == len(site["compare_series"]) == 7 * 24
     assert week["period"]["start"] >= week["hourly_from"]
-    # 直近28日を前の期間と比べると、比べる期間の1時間ごとの数字が無い
+    # 過去28日を前の期間と比べると、比べる期間の1時間ごとの数字が無い
     response = await client.get("/api/demo/ga4?bucket=hour&period=last_28_days")
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_period"
     # 比べなくても、28日は14日に収まらない
     assert (await client.get("/api/demo/ga4?bucket=hour&period=last_28_days&compare=none")).status_code == 400
     assert (await client.get("/api/demo/ga4?bucket=hour&period=last_7_days&compare=previous_year")).status_code == 400
+
+
+async def test_demo_today_and_default(client: AsyncClient) -> None:
+    today = datetime.now(JST).date()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    # 既定は過去7日（前日までの7日。2026-12-01 利用者の決定）
+    default = (await client.get("/api/demo/ga4")).json()
+    assert default["period"] == {"start": (today - timedelta(days=7)).isoformat(), "end": yesterday}
+    # 今日は、今日（途中）の1日を、昨日と比べる。1時間ごとは、今までに始まった時間だけ
+    hours_before = datetime.now(JST).hour
+    body = (await client.get("/api/demo/ga4?period=today&bucket=hour")).json()
+    hours_after = datetime.now(JST).hour
+    assert body["period"] == {"start": today.isoformat(), "end": today.isoformat()}
+    assert body["compare"] == {"start": yesterday, "end": yesterday}
+    assert body["data_until"] == yesterday and body["fetched_at"] is not None
+    site = body["sites"][0]
+    assert len(site["series"]) in (hours_before + 1, hours_after + 1) and len(site["compare_series"]) == 24
+    # 今日は途中なので、丸1日の昨日より少ない（今までの時間の分だけ）
+    assert sum(p["sessions"] for p in site["series"]) <= sum(p["sessions"] for p in site["compare_series"]) * 1.5
 
 
 async def test_demo_rows(client: AsyncClient) -> None:
@@ -146,18 +165,19 @@ def test_language_matches() -> None:
     assert build.language_matches("English", "English") and not build.language_matches("English", "Chinese")
 
 
-def test_check_bucket() -> None:
-    today = UNTIL + timedelta(days=1)
+NOW = datetime(2026, 11, 30, 14, 30, tzinfo=JST)  # UNTIL の次の日の昼すぎ
 
+
+def test_check_bucket() -> None:
     def periods(current: Range, before: Range | None) -> Periods:
-        return Periods(today, UNTIL, current, before)
+        return Periods(NOW, UNTIL, current, before)
 
     week = Range(date(2026, 11, 23), UNTIL)
     before = Range(date(2026, 11, 16), date(2026, 11, 22))
     build.check_bucket("hour", periods(week, before))
     build.check_bucket("day", periods(Range(date(2025, 1, 1), UNTIL), None))
-    # 1時間ごとの数字は、昨日までの14日分
-    build.check_bucket("hour", periods(Range(date(2026, 11, 16), UNTIL), None))
+    # 1時間ごとの数字は、昨日までの14日分と今日
+    build.check_bucket("hour", periods(Range(date(2026, 11, 16), NOW.date()), None))
     with pytest.raises(PeriodError):
         build.check_bucket("hour", periods(Range(date(2026, 11, 15), UNTIL), None))
     with pytest.raises(PeriodError):
@@ -165,13 +185,25 @@ def test_check_bucket() -> None:
 
 
 def test_periods() -> None:
-    today = UNTIL + timedelta(days=1)
-    # 今日の数字は途中なので、data_until は昨日まで。まだ何も無ければ None（期間は昨日で決める）
-    p = build.periods("last_7_days", "previous_period", today, today, None, None)
+    today = NOW.date()
+    # 今日の数字は途中なので、data_until は昨日まで。過去7日は前日までの7日（2026-12-01 利用者の決定）
+    p = build.periods("last_7_days", "previous_period", NOW, today, None, None)
     assert (p.data_until, p.current.end, p.before) == (UNTIL, UNTIL, Range(date(2026, 11, 16), date(2026, 11, 22)))
     assert p.ranges == [p.current, p.before]
-    empty = build.periods("last_7_days", "none", today, None, None, None)
+    # まだ何も無ければ None（期間は昨日で決める）
+    empty = build.periods("last_7_days", "none", NOW, None, None, None)
     assert (empty.data_until, empty.current.end, empty.before, empty.ranges) == (None, UNTIL, None, [empty.current])
+    # 今日は、今日（途中）の1日。前の期間は昨日、前年は前年の同じ日
+    assert build.periods("today", "previous_period", NOW, today, None, None).ranges == [Range(today, today), Range(UNTIL, UNTIL)]
+    assert build.periods("today", "previous_year", NOW, today, None, None).before == Range(date(2025, 11, 30), date(2025, 11, 30))
+
+
+def test_bucket_starts_stop_at_now() -> None:
+    # 今日のまだ来ていない時間は、区切りに入れない（0 で出さない）
+    today = Range(NOW.date(), NOW.date())
+    assert len(build.bucket_starts(today, "hour", NOW)) == NOW.hour + 1
+    assert build.bucket_starts(today, "day", NOW) == [datetime(2026, 11, 30, tzinfo=JST)]
+    assert len(build.bucket_starts(Range(date(2026, 11, 23), UNTIL), "hour", NOW)) == 7 * 24
 
 
 def test_rows_merge_other_and_compare() -> None:
@@ -245,7 +277,7 @@ def test_site_shares() -> None:
 
 
 async def _imported(app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> tuple[dict, dict]:
-    """2つのサイトを足し、ダミーの GA4 を前の月の月初から今日まで取り込む（月初でも直近7日がそろうように）。"""
+    """2つのサイトを足し、ダミーの GA4 を前の月の月初から今日まで取り込む（月初でも過去7日がそろうように）。"""
     monkeypatch.setattr(ga4_sync, "FIRST_MONTHS", 1)
     first = await add_site(client, "900000001")
     second = await add_site(client, "900000002")
@@ -294,9 +326,25 @@ async def test_real_overview_matches_imported(
     excluded = (await logged_in.get("/api/ga4?period=last_7_days&language=all")).json()
     assert japanese["sites"][0]["totals"]["sessions"] < sessions
     assert excluded["sites"][0]["totals"]["sessions"] < sessions
-    # 1時間ごとは、直近14日の中で
+    # 1時間ごとは、昨日までの14日と今日の中で
     hourly = (await logged_in.get("/api/ga4?period=last_7_days&compare=none&bucket=hour&language=all")).json()
     assert len(hourly["sites"][0]["series"]) == 7 * 24
+
+
+async def test_real_today(app: FastAPI, logged_in: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 取り込みは今日（途中）まで取るので、「今日」を選ぶと出す（2026-12-01 利用者の決定）
+    first, _second = await _imported(app, logged_in, monkeypatch)
+    today = datetime.now(JST).date()
+    body = (await logged_in.get("/api/ga4?period=today&language=all&exclude_no_landing=false")).json()
+    assert body["period"] == {"start": today.isoformat(), "end": today.isoformat()}
+    assert body["data_until"] == (today - timedelta(days=1)).isoformat() and body["fetched_at"] is not None
+    [(sessions,)] = db_query(
+        database_url, "SELECT sum(sessions) FROM ga4_totals WHERE site_id = %s AND date = %s", (first["id"], today)
+    )
+    assert body["sites"][0]["totals"]["sessions"] == sessions
+    # 1時間ごとも今日まで取り込んでいて、今までに始まった時間だけを出す
+    hourly = (await logged_in.get("/api/ga4?period=today&bucket=hour&language=all&exclude_no_landing=false")).json()
+    assert 1 <= len(hourly["sites"][0]["series"]) <= 24 and sum(p["page_views"] for p in hourly["sites"][0]["series"]) > 0
 
 
 async def test_real_compare_only_imported_sites(
