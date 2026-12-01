@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { BAR_GRID, CONTROL, LabeledSelect, RefreshArea } from "@/components/page-bar";
 import { countDays, formatDate, formatRange, formatTime } from "@/lib/format";
+import { storedChoice, storedText } from "@/lib/stored";
 import type { CompareName, PeriodName, Span } from "@/lib/types";
 
 // 日付で数える画面（SEO・GA4）の固定バー（docs/01_design/screen_design.md §1・§7・§10）。期間・比べる・「更新」と、
@@ -45,6 +46,20 @@ const COMPARES: { value: CompareName; label: string }[] = [
   { value: "previous_year", label: "前年" },
   { value: "none", label: "比べない" },
 ];
+
+// 保存した期間・比べる（lib/stored.ts）を読む。periods は画面の期間の選択肢、fallback は既定
+export function readDateFilter<P extends string>(
+  stored: Record<string, unknown>,
+  periods: { value: P }[],
+  fallback: DateFilter<P>,
+): DateFilter<P> {
+  return {
+    period: storedChoice(stored.period, periods.map((p) => p.value), fallback.period),
+    compare: storedChoice(stored.compare, COMPARES.map((c) => c.value), fallback.compare),
+    start: storedText(stored.start, fallback.start),
+    end: storedText(stored.end, fallback.end),
+  };
+}
 
 // いつのデータか。今日（途中）を含む期間は今日の数字を取り込んだ時刻、そうでなければいつまでのデータか
 type ShownData = { period: Span; compare: Span | null; data_until: string | null; fetched_at?: string | null };

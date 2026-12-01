@@ -3,6 +3,7 @@
 import { BAR_GRID, LabeledSelect, RefreshArea } from "@/components/page-bar";
 import { COMPARES, PERIODS } from "@/lib/access-metrics";
 import { formatDateTime, formatTime } from "@/lib/format";
+import { storedChoice } from "@/lib/stored";
 import type { Access, AccessCompare, AccessPeriod } from "@/lib/types";
 
 // アクセスの画面の固定バーの中身（docs/01_design/screen_design.md §1・§9）。期間・比べる・取り込み中・いつ取得したか・「更新」。
@@ -10,6 +11,14 @@ import type { Access, AccessCompare, AccessPeriod } from "@/lib/types";
 
 export type AccessFilter = { period: AccessPeriod; compare: AccessCompare };
 export const DEFAULT_ACCESS_FILTER: AccessFilter = { period: "last_24_hours", compare: "previous_period" };
+
+// 保存した条件を読む（lib/stored.ts。画面を移っても、読み込み直しても、前の条件で開く。2026-12-01 利用者の決定）
+export function readAccessFilter(stored: Record<string, unknown>): AccessFilter {
+  return {
+    period: storedChoice(stored.period, PERIODS.map((p) => p.value), DEFAULT_ACCESS_FILTER.period),
+    compare: storedChoice(stored.compare, COMPARES.map((c) => c.value), DEFAULT_ACCESS_FILTER.compare),
+  };
+}
 
 export function accessQuery(filter: AccessFilter): string {
   return new URLSearchParams(filter).toString();

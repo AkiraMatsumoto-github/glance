@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { AccessBar, type AccessFilter, DEFAULT_ACCESS_FILTER, accessQuery } from "@/components/access/access-bar";
+import { AccessBar, DEFAULT_ACCESS_FILTER, accessQuery, readAccessFilter } from "@/components/access/access-bar";
 import { AccessCards } from "@/components/access/access-cards";
 import { AccessChart } from "@/components/access/access-chart";
 import { AgentTable, PageTable } from "@/components/access/access-tables";
@@ -13,6 +13,7 @@ import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { LabeledSelect, PageBar, PageBody } from "@/components/page-bar";
 import { useSiteSelection } from "@/components/site-selection";
+import { useStored } from "@/lib/stored";
 import { useSync } from "@/lib/sync";
 import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -24,14 +25,19 @@ const lastCrawlers = new Map<string, AccessCrawlers>();
 
 // アクセスの画面の中身（docs/01_design/screen_design.md §9）。上で全サイトの様子（カード・推移）を見て、
 // 下で1つのサイトの内訳（UA・ページ）を見る。本物（/api/access）とデモ（/api/demo/access）で共通にし、取り元だけを変える。
-// 開いたとき・条件を変えたとき・「更新」を押したとき・取り込みが終わったときに取る。「更新」は取り込みも頼む
+// 開いたとき・条件を変えたとき・「更新」を押したとき・取り込みが終わったときに取る。「更新」は取り込みも頼む。
+// 条件（期間・比べる）はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（lib/stored.ts）
 export function AccessView({ endpoint }: { endpoint: string }) {
-  const [filter, setFilter] = useState<AccessFilter>(DEFAULT_ACCESS_FILTER);
+  // 保存した条件。読み込み直した直後（まだ読めていない間）は null で、数字を取らない
+  const [stored, setStored] = useStored(`filter:${endpoint}`, readAccessFilter);
+  const filter = stored ?? DEFAULT_ACCESS_FILTER;
   // Cloudflare の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["cloudflare"]);
   const refresh = sync.refresh;
   const query = accessQuery(filter);
-  const overview = useCachedData<Access>(`${endpoint}?${query}`, lastResults, refresh);
+  // 条件を読めるまでは取らない（null）
+  const when = (url: string | null) => (stored && url);
+  const overview = useCachedData<Access>(when(`${endpoint}?${query}`), lastResults, refresh);
   const data = overview.data;
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
@@ -41,10 +47,10 @@ export function AccessView({ endpoint }: { endpoint: string }) {
   const [chosenSite, setChosenSite] = useState<number | null>(null);
   const siteId = chosenSite ?? data?.sites[0]?.site_id ?? null;
   const siteUrl = siteId === null ? null : `${endpoint}/sites/${siteId}`;
-  const detail = useCachedData<AccessSiteDetail>(siteUrl && `${siteUrl}?${query}`, lastDetails, refresh);
+  const detail = useCachedData<AccessSiteDetail>(when(siteUrl && `${siteUrl}?${query}`), lastDetails, refresh);
   const [openItem, setOpenItem] = useState<OpenItem | null>(null);
   // クローラー（運営会社ごと×全サイト。表と押したときの中身は、選んだサイトだけで出す）と、押したクローラーの行
-  const crawlers = useCachedData<AccessCrawlers>(`${endpoint}/crawlers?${query}`, lastCrawlers, refresh);
+  const crawlers = useCachedData<AccessCrawlers>(when(`${endpoint}/crawlers?${query}`), lastCrawlers, refresh);
   const [openCrawler, setOpenCrawler] = useState<string | null>(null);
 
   const loading = overview.loading || detail.loading || crawlers.loading;
@@ -55,7 +61,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
       <PageBar>
         <AccessBar
           filter={filter}
-          onChange={(next) => setFilter((prev) => ({ ...prev, ...next }))}
+          onChange={(next) => setStored({ ...filter, ...next })}
           data={data}
           loading={loading}
           syncing={sync.running}

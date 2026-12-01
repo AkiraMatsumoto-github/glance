@@ -1,9 +1,17 @@
 "use client";
 
-import { DATE_PERIODS, DEFAULT_DATE_FILTER, type DateFilter, DatePeriodBar, dateParams } from "@/components/date-period-bar";
+import {
+  DATE_PERIODS,
+  DEFAULT_DATE_FILTER,
+  type DateFilter,
+  DatePeriodBar,
+  dateParams,
+  readDateFilter,
+} from "@/components/date-period-bar";
 import { LabeledSelect } from "@/components/page-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { languageOptions } from "@/lib/ga4-metrics";
+import { storedFlag, storedText } from "@/lib/stored";
 import type { Ga4, Ga4Language, Ga4PeriodName } from "@/lib/types";
 
 // GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。期間・比べる・「更新」は SEO と共通の DatePeriodBar。
@@ -22,6 +30,15 @@ export const DEFAULT_GA4_FILTER: Ga4Filter = {
   language: "japanese",
   excludeNoLanding: true,
 };
+
+// 保存した条件を読む（lib/stored.ts。画面を移っても、読み込み直しても、前の条件で開く。2026-12-01 利用者の決定）
+export function readGa4Filter(stored: Record<string, unknown>): Ga4Filter {
+  return {
+    ...readDateFilter(stored, GA4_PERIODS, DEFAULT_GA4_FILTER),
+    language: storedText(stored.language, DEFAULT_GA4_FILTER.language),
+    excludeNoLanding: storedFlag(stored.excludeNoLanding, DEFAULT_GA4_FILTER.excludeNoLanding),
+  };
+}
 
 // 画面全体の条件の問い合わせ。指定の期間は、始まりと終わりがそろうまで取らない（null）
 export function ga4Params(filter: Ga4Filter): URLSearchParams | null {

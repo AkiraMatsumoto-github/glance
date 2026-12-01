@@ -148,6 +148,19 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _site_card(page, "デモサイト B").click()
     expect(others.get_by_text("サイトを選んでください。")).to_be_visible()
 
+    # 条件はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（2026-12-01 利用者の決定）。SEO と GA4 は別々に持つ
+    page.get_by_label("期間", exact=True).select_option("this_month")
+    page.get_by_label("言語", exact=True).select_option("all")
+    _idle(page)
+    page.get_by_role("navigation").get_by_role("link", name="SEO").click()
+    expect(page.get_by_label("期間", exact=True)).to_have_value("last_28_days")
+    page.get_by_role("navigation").get_by_role("link", name="GA4").click()
+    expect(page.get_by_label("期間", exact=True)).to_have_value("this_month")
+    page.reload()
+    expect(page.get_by_label("期間", exact=True)).to_have_value("this_month")
+    expect(page.get_by_label("言語", exact=True)).to_have_value("all")
+    expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
+
     # 設定は見るだけ（デモにはログアウトも無い）
     page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)
