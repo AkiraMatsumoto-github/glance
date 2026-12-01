@@ -8,10 +8,10 @@ import { Section } from "@/components/section";
 import { SiteMatrix } from "@/components/site-matrix";
 import { Segmented } from "@/components/segmented";
 import { Stat } from "@/components/selectable-card";
-import { SelectPrompt, selectedCounts } from "@/components/site-selection";
+import { selectedSum } from "@/components/site-selection";
 import { SiteTrend } from "@/components/trend-section";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { sitesQuery } from "@/lib/api";
+import { itemUrl } from "@/lib/api";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
 import { formatCompact, formatNumber } from "@/lib/format";
 import type { AccessCrawlers, CrawlerCounts, CrawlerItem } from "@/lib/types";
@@ -30,6 +30,16 @@ const METRICS: { value: CrawlerMetric; label: string }[] = [
   { value: "challenged", label: "チャレンジ" },
 ];
 
+function addCrawlerCounts(list: CrawlerCounts[]): CrawlerCounts {
+  const sum = (key: CrawlerMetric) => list.reduce((n, c) => n + c[key], 0);
+  return {
+    requests: sum("requests"),
+    unverified_requests: sum("unverified_requests"),
+    blocked: sum("blocked"),
+    challenged: sum("challenged"),
+  };
+}
+
 export function CrawlerTable({
   data,
   sites,
@@ -45,34 +55,28 @@ export function CrawlerTable({
 }) {
   const [metric, setMetric] = useState<CrawlerMetric>("requests");
   // 合計と「前と比べて」は、選んだサイトの数を足す（2026-11-30 利用者の依頼。初めは全サイトの合計で、カードの選択と連動していなかった）
-  const sum = (counts: CrawlerCounts[]) => counts.reduce((n, c) => n + c[metric], 0);
   const rows = data.crawlers
-    .map((row) => ({ row, mine: selectedCounts(row.sites, sites) }))
+    .map((row) => ({ row, ...selectedSum(row.sites, sites, addCrawlerCounts) }))
     // 選んだサイトに来ていないクローラーは出さない
-    .filter(({ mine }) => mine.some((s) => s.requests > 0))
-    .map(({ row, mine }) => ({ row, total: sum(mine), before: hasCompare ? sum(mine.flatMap((s) => s.compare ?? [])) : null }))
+    .filter(({ total }) => total.requests > 0)
     // 選んだ指標の合計の多い順（同じなら API の並び）
-    .sort((a, b) => b.total - a.total);
+    .sort((a, b) => b.total[metric] - a.total[metric]);
   return (
     <Section title="クローラー" controls={<Segmented label="指標" options={METRICS} value={metric} onChange={setMetric} />}>
-      {sites.length === 0 ? (
-        <SelectPrompt />
-      ) : (
-        <SiteMatrix
-          head="クローラー"
-          sites={sites}
-          colors={colors}
-          rows={rows}
-          rowKey={({ row }) => row.key}
-          label={({ row }) => ({ name: row.title, sub: row.bots.join("、") })}
-          value={({ row }, siteId) => row.sites.find((s) => s.site_id === siteId)?.[metric] ?? 0}
-          total={({ total }) => total}
-          format={formatNumber}
-          change={hasCompare ? ({ total, before }) => formatCountChange(total, before) : null}
-          empty="この期間に来たクローラーはありません。"
-          onOpen={({ row }) => onOpen(row.key)}
-        />
-      )}
+      <SiteMatrix
+        head="クローラー"
+        sites={sites}
+        colors={colors}
+        rows={rows}
+        rowKey={({ row }) => row.key}
+        label={({ row }) => ({ name: row.title, sub: row.bots.join("、") })}
+        value={({ row }, siteId) => row.sites.find((s) => s.site_id === siteId)?.[metric] ?? 0}
+        total={({ total }) => total[metric]}
+        format={formatNumber}
+        change={hasCompare ? ({ total, before }) => formatCountChange(total[metric], before?.[metric]) : null}
+        empty="この期間に来たクローラーはありません。"
+        onOpen={({ row }) => onOpen(row.key)}
+      />
     </Section>
   );
 }
@@ -143,7 +147,7 @@ export function CrawlerDialog({
 }) {
   return (
     <DataDialog<CrawlerItem>
-      url={open ? `${endpoint}/crawlers/item?${new URLSearchParams({ key: open })}&${sitesQuery(sites)}&${query}` : null}
+      url={open ? itemUrl(`${endpoint}/crawlers/item`, { key: open }, sites, query) : null}
       size="lg"
       title={(item) => item?.title ?? ""}
       description={(item) => (item ? item.bots.join("、") : "クローラー")}

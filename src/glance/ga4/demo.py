@@ -13,10 +13,8 @@ from datetime import date, datetime
 
 from glance.demo_data import DIURNAL, demo_pages
 from glance.ga4 import build
-from glance.ga4.build import RowCount, language_matches
+from glance.ga4.build import Periods, RowCount, language_matches
 from glance.ga4.schemas import (
-    NO_LANDING_PAGE,
-    OTHER,
     FlowItem,
     FlowKind,
     FlowPoint,
@@ -31,6 +29,7 @@ from glance.ga4.schemas import (
     Ga4Counts,
     SiteShares,
 )
+from glance.ga4_data import NOT_SET, OTHER
 from glance.google.fake import DEMO_SITES
 from glance.ids import selected_sites
 from glance.periods import CompareName, PeriodName, Range
@@ -48,6 +47,8 @@ class DemoSite:
 _SESSIONS = [1500, 3600, 900, 420, 60]
 SITES = [DemoSite(i + 1, name, n) for i, ((_, name), n) in enumerate(zip(DEMO_SITES, _SESSIONS, strict=True))]
 SITE_BY_ID = {s.site_id: s for s in SITES}
+# ページのタイトル（サイト, パス）。本物と同じく、表に出す行だけに付ける
+TITLES = {(s.site_id, path): title for s in SITES for title, path in demo_pages(s.name)}
 
 # 言語（GA4 の値のまま）と、セッションに占める割合。日本語以外には、GA4 が除かないボットが多い
 LANGUAGES = [("Japanese", 0.70), ("English", 0.12), ("Chinese", 0.09), ("Korean", 0.03), ("(other)", 0.06)]
@@ -240,7 +241,7 @@ def _flow_rows(r: Range, before: Range | None, f: Filter, fs: FlowSet) -> list[F
     return build.flow_rows(
         [s.site_id for s in SITES],
         {s.site_id: _flows(s, r, f, fs) for s in SITES},
-        {s.site_id: _flows(s, before, f, fs) for s in SITES} if before else None,
+        {s.site_id: _flows(s, before, f, fs) for s in SITES} if before else {},
     )
 
 
@@ -267,6 +268,11 @@ def _site_shares(site: DemoSite, r: Range, f: Filter) -> SiteShares:
     return build.site_shares(site.site_id, _split(site, "device", sessions, DEVICES), _split(site, "visitor", sessions, VISITORS))
 
 
+def _periods(period: PeriodName, compare: CompareName, today: date, start: date | None, end: date | None) -> Periods:
+    """デモは、いつも昨日まで数字がある。"""
+    return build.periods(period, compare, today, build.default_data_until(today), start, end)
+
+
 def demo_ga4(
     period: PeriodName,
     compare: CompareName,
@@ -277,20 +283,17 @@ def demo_ga4(
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
-    build.check_bucket(bucket, build.default_data_until(today), current, before)
+    p = _periods(period, compare, today, start, end)
+    build.check_bucket(bucket, p)
     f = Filter(language, exclude_no_landing)
     return build.overview(
-        current,
-        before,
+        p,
         bucket,
-        build.default_data_until(today),
-        today,
         [name for name, _ in LANGUAGES],
-        [_site(s, current, before, bucket, f) for s in SITES],
-        _flow_rows(current, before, f, FLOW_SETS["channel"]),
-        _flow_rows(current, before, f, FLOW_SETS["source_medium"]),
-        [_site_shares(s, current, f) for s in SITES],
+        [_site(s, p.current, p.before, bucket, f) for s in SITES],
+        _flow_rows(p.current, p.before, f, FLOW_SETS["channel"]),
+        _flow_rows(p.current, p.before, f, FLOW_SETS["source_medium"]),
+        [_site_shares(s, p.current, f) for s in SITES],
     )
 
 
@@ -300,7 +303,6 @@ def demo_ga4(
 @dataclass(frozen=True)
 class _Item:
     key: str
-    title: str | None
     weight: float  # 期間のセッション（閲覧ページは PV、イベントは回数）に占める割合
     pages: float | None  # セッションあたりの PV（ランディングページ・国だけ）
     seconds: float | None  # セッションあたりのエンゲージメント時間（秒）（ランディングページ・国だけ）
@@ -318,18 +320,17 @@ def _pages(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
     items = [
         _Item(
             path,
-            title,
             with_page * (1 - LANDING_OTHER) * w / sum(raw),
             rng.uniform(*PAGE_PAGES) if landing else None,
             rng.uniform(*PAGE_SECONDS) if landing else None,
         )
-        for (title, path), w in zip(pages, raw, strict=True)
+        for (_title, path), w in zip(pages, raw, strict=True)
     ]
     items.append(
-        _Item(OTHER, None, with_page * LANDING_OTHER, PAGES_PER_SESSION if landing else None, ENGAGEMENT_SECONDS if landing else None)
+        _Item(OTHER, with_page * LANDING_OTHER, PAGES_PER_SESSION if landing else None, ENGAGEMENT_SECONDS if landing else None)
     )
     if no_landing:
-        items.append(_Item(NO_LANDING_PAGE, None, NO_LANDING, 0.0, 0.0))  # ページを見ていないので、PV も時間も無い
+        items.append(_Item(NOT_SET, NO_LANDING, 0.0, 0.0))  # ページを見ていないので、PV も時間も無い
     return items
 
 
@@ -340,14 +341,13 @@ def _items(site: DemoSite, kind: RowKind, f: Filter) -> list[_Item]:
         return [
             _Item(
                 code,
-                None,
                 share,
                 _jitter(f"ga4:country-pages:{site.site_id}:{code}", PAGES_PER_SESSION),
                 _jitter(f"ga4:country-seconds:{site.site_id}:{code}", ENGAGEMENT_SECONDS),
             )
             for code, share in COUNTRIES
         ]
-    return [_Item(name, None, per_session, None, None) for name, per_session in EVENTS]
+    return [_Item(name, per_session, None, None) for name, per_session in EVENTS]
 
 
 def _counts(site: DemoSite, kind: RowKind, r: Range, f: Filter) -> list[RowCount]:
@@ -365,7 +365,6 @@ def _split_rows(site: DemoSite, kind: RowKind, r: Range, f: Filter, base: float,
             RowCount(
                 site_id=site.site_id,
                 key=item.key,
-                title=item.title,
                 value=round(value),
                 page_views=round(value * item.pages) if item.pages is not None else None,
                 engagement_seconds=round(value * item.seconds) if item.seconds is not None else None,
@@ -392,11 +391,14 @@ def demo_ga4_rows(
         sites = [SITE_BY_ID[site_id]]
     else:
         return None
-    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
+    p = _periods(period, compare, today, start, end)
     f = Filter(language, exclude_no_landing)
-    counts = [c for s in sites for c in _counts(s, kind, current, f)]
-    then = {(c.site_id, c.key): c.value for s in sites for c in _counts(s, kind, before, f)} if before else None
-    return build.rows(kind, counts, then)
+    before = p.before
+    then = {s.site_id: _counts(s, kind, before, f) for s in sites} if before else {}
+    result = build.rows(kind, [c for s in sites for c in _counts(s, kind, p.current, f)], then)
+    if kind in build.TITLED:
+        build.add_titles(result.rows, TITLES)
+    return result
 
 
 # --- 流入の行を押したときの中身 -----------------------------------------------------------------------
@@ -417,15 +419,16 @@ def demo_ga4_flow(
 ) -> FlowItem | None:
     """チャネル・参照元/メディアの中身（サイトごとの推移と、そこから入ったランディングページ）。画面で選んだサイト（site_ids）
     だけで作る（表と同じサイトの数にするため）。期間に無い・無いサイトが入っていれば None。"""
-    current, before = build.ranges(period, compare, build.default_data_until(today), start, end)
-    build.check_bucket(bucket, build.default_data_until(today), current, before)
+    p = _periods(period, compare, today, start, end)
+    build.check_bucket(bucket, p)
     sites = selected_sites(SITES, site_ids)
     if sites is None:
         return None
     f = Filter(language, exclude_no_landing)
     fs = FLOW_SETS[kind]
+    current, before = p.current, p.before
     now = {s.site_id: _flows(s, current, f, fs).get(key, Ga4Counts()) for s in sites}
-    then = {s.site_id: _flows(s, before, f, fs).get(key, Ga4Counts()) for s in sites} if before else None
+    then = {s.site_id: _flows(s, before, f, fs).get(key, Ga4Counts()) for s in sites} if before else {}
     series = [
         FlowSite(
             site_id=s.site_id,
@@ -437,8 +440,9 @@ def demo_ga4_flow(
     ]
     landing = [c for s in sites for c in _split_rows(s, "landing", current, f, now[s.site_id].sessions, key)]
     landing_before = (
-        {(c.site_id, c.key): c.value for s in sites for c in _split_rows(s, "landing", before, f, then[s.site_id].sessions, key)}
-        if before and then
-        else None
+        {s.site_id: _split_rows(s, "landing", before, f, then[s.site_id].sessions, key) for s in sites} if before else {}
     )
-    return build.flow_item(bucket, series, now.values(), then.values() if then else None, landing, landing_before)
+    item = build.flow_item(bucket, series, now, then, landing, landing_before)
+    if item is not None:
+        build.add_titles(item.landing, TITLES)
+    return item

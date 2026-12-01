@@ -136,7 +136,7 @@ export function RowsTable({
 }: {
   title: string;
   kinds: Ga4RowKind[]; // 表の種類。2つ以上なら切り替える（最初が初め）
-  endpoint: string; // /api/demo/ga4
+  endpoint: string; // /api/ga4（デモは /api/demo/ga4）
   query: URLSearchParams | null; // 画面全体の条件（期間・言語など）。指定の期間がそろうまでは null
   sites: { site_id: number; name: string }[];
   colors: Map<number, string>;

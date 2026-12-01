@@ -1,4 +1,5 @@
-"""GA4 の画面のデモの API（GET /api/demo/ga4…。glance/ga4/）と、本物と共通の組み立て（glance/ga4/build.py）。"""
+"""GA4 の画面の API。デモ（GET /api/demo/ga4…）と本物（GET /api/ga4…。取り込んだ表から）と、共通の組み立て
+（glance/ga4/build.py）。"""
 
 from datetime import date, datetime, timedelta
 
@@ -7,8 +8,9 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from glance.ga4 import build
-from glance.ga4.build import RowCount
-from glance.ga4.schemas import OTHER, Ga4Counts
+from glance.ga4.build import Periods, RowCount
+from glance.ga4.schemas import FlowSite, Ga4Counts
+from glance.ga4_data import OTHER
 from glance.periods import PeriodError, Range
 from glance.query import SHORT_TEXT_MAX_LENGTH
 from glance.report import TOP
@@ -145,35 +147,59 @@ def test_language_matches() -> None:
 
 
 def test_check_bucket() -> None:
+    today = UNTIL + timedelta(days=1)
+
+    def periods(current: Range, before: Range | None) -> Periods:
+        return Periods(today, UNTIL, current, before)
+
     week = Range(date(2026, 11, 23), UNTIL)
     before = Range(date(2026, 11, 16), date(2026, 11, 22))
-    build.check_bucket("hour", UNTIL, week, before)
-    build.check_bucket("day", UNTIL, Range(date(2025, 1, 1), UNTIL), None)
-    # 1時間ごとの数字は、data_until の13日前（14日分）から
-    assert build.hourly_from(UNTIL) == date(2026, 11, 16)
-    build.check_bucket("hour", UNTIL, Range(date(2026, 11, 16), UNTIL), None)
+    build.check_bucket("hour", periods(week, before))
+    build.check_bucket("day", periods(Range(date(2025, 1, 1), UNTIL), None))
+    # 1時間ごとの数字は、昨日までの14日分
+    build.check_bucket("hour", periods(Range(date(2026, 11, 16), UNTIL), None))
     with pytest.raises(PeriodError):
-        build.check_bucket("hour", UNTIL, Range(date(2026, 11, 15), UNTIL), None)
+        build.check_bucket("hour", periods(Range(date(2026, 11, 15), UNTIL), None))
     with pytest.raises(PeriodError):
-        build.check_bucket("hour", UNTIL, week, Range(date(2025, 11, 23), date(2025, 11, 29)))
+        build.check_bucket("hour", periods(week, Range(date(2025, 11, 23), date(2025, 11, 29))))
+
+
+def test_periods() -> None:
+    today = UNTIL + timedelta(days=1)
+    # 今日の数字は途中なので、data_until は昨日まで。まだ何も無ければ None（期間は昨日で決める）
+    p = build.periods("last_7_days", "previous_period", today, today, None, None)
+    assert (p.data_until, p.current.end, p.before) == (UNTIL, UNTIL, Range(date(2026, 11, 16), date(2026, 11, 22)))
+    assert p.ranges == [p.current, p.before]
+    empty = build.periods("last_7_days", "none", today, None, None, None)
+    assert (empty.data_until, empty.current.end, empty.before, empty.ranges) == (None, UNTIL, None, [empty.current])
 
 
 def test_rows_merge_other_and_compare() -> None:
     counts = [
-        RowCount(1, "/a", "A", 10, 5, 1),
-        RowCount(2, "/a", "A2", 30, 6, 0),
-        RowCount(1, OTHER, None, 4, 2, 0),
-        RowCount(2, OTHER, None, 6, 3, 1),
-        RowCount(1, "/zero", None, 0, 0, 0),
+        RowCount(1, "/a", 10, 5, 1),
+        RowCount(2, "/a", 30, 6, 0),
+        RowCount(1, OTHER, 4, 2, 0),
+        RowCount(2, OTHER, 6, 3, 1),
+        RowCount(1, "/zero", 0, 0, 0),
     ]
-    rows = build.rows("landing", counts, {(1, "/a"): 7, (1, OTHER): 2, (2, OTHER): 1}).rows
+    before = {1: [RowCount(1, "/a", 7, 0, 0), RowCount(1, OTHER, 2, 0, 0)], 2: [RowCount(2, OTHER, 1, 0, 0)]}
+    rows = build.rows("landing", counts, before).rows
     assert [(r.site_id, r.key, r.value, r.compare_value) for r in rows] == [
         (2, "/a", 30, 0),  # 比べる期間に無ければ 0
         (1, "/a", 10, 7),
         (None, OTHER, 10, 3),  # どのサイトの分も足す。0 の行は出さない
     ]
     assert rows[-1].page_views == 5 and rows[-1].engagement_seconds == 1
-    assert all(r.compare_value is None for r in build.rows("landing", counts, None).rows)
+    # 比べないときは、どれも None
+    assert all(r.compare_value is None for r in build.rows("landing", counts, {}).rows)
+    # 比べられないサイト（ここでは2）の行と、そのサイトの分を足した (その他) は None
+    partly = build.rows("landing", counts, {1: before[1]}).rows
+    assert [(r.site_id, r.key, r.compare_value) for r in partly] == [(2, "/a", None), (1, "/a", 7), (None, OTHER, None)]
+    # タイトルは、上位に絞った行だけに付ける（(その他)・ランディングページなしは引かない）
+    with_not_set = build.rows("landing", [*counts, RowCount(1, "(not set)", 3, 0, 0)], {}).rows
+    assert build.title_paths(with_not_set) == {"/a"}
+    build.add_titles(with_not_set, {(1, "/a"): "A"})
+    assert [(r.site_id, r.title) for r in with_not_set] == [(2, None), (1, "A"), (1, None), (None, None)]
 
 
 def test_flow_rows_fill_missing_sites_and_cut() -> None:
@@ -188,9 +214,24 @@ def test_flow_rows_fill_missing_sites_and_cut() -> None:
         1: {f"s{i} / referral": Ga4Counts(sessions=i + 100) for i in range(TOP + 5)},
         2: {"small / referral": Ga4Counts(sessions=1)},
     }
-    cut = build.flow_rows([1, 2], many, None)
+    cut = build.flow_rows([1, 2], many, {})
     assert len(cut) == TOP + 1 and cut[0].key == f"s{TOP + 4} / referral" and cut[-1].key == "small / referral"
     assert all(s.compare is None for s in cut[0].sites)
+    # 比べられないサイト（比べる期間の数に無いサイト）は None。比べられるサイトで、その行が無ければ 0
+    partly = build.flow_rows([1, 2], now, {2: {}})
+    assert [s.compare.sessions if s.compare else None for s in partly[0].sites] == [None, 0]
+
+
+def test_flow_item_compare_totals() -> None:
+    sites = [FlowSite(site_id=sid, name=str(sid), series=[], compare_series=None) for sid in (1, 2)]
+    now = {1: Ga4Counts(sessions=3), 2: Ga4Counts(sessions=4)}
+    both = build.flow_item("day", sites, now, {1: Ga4Counts(sessions=1), 2: Ga4Counts(sessions=2)}, [], {})
+    assert both and both.totals.sessions == 7 and both.compare_totals and both.compare_totals.sessions == 3
+    # 選んだサイトに比べられないサイトがあれば、比べる期間の合計は出さない
+    partly = build.flow_item("day", sites, now, {1: Ga4Counts(sessions=1)}, [], {})
+    assert partly and partly.compare_totals is None
+    # セッションが無ければ None
+    assert build.flow_item("day", sites, {1: Ga4Counts(), 2: Ga4Counts()}, {}, [], {}) is None
 
 
 def test_site_shares() -> None:
@@ -258,6 +299,36 @@ async def test_real_overview_matches_imported(
     assert len(hourly["sites"][0]["series"]) == 7 * 24
 
 
+async def test_real_compare_only_imported_sites(
+    app: FastAPI, logged_in: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 比べる期間の初日より前から取り込んだ数字があるサイトだけを比べる（2026-12-01 のレビュー。初めは、取り込む前の期間と
+    # 0 で比べて、前年と比べると全部「新しい」になっていた）
+    first, second = await _imported(app, logged_in, monkeypatch)
+    today = datetime.now(JST).date()
+    # 2つめのサイトは、比べる期間（14日前〜8日前）の途中から取り込んだことにする
+    db_query(database_url, "DELETE FROM ga4_totals WHERE site_id = %s AND date < %s", (second["id"], today - timedelta(days=10)))
+    query = "period=last_7_days&language=all"
+    body = (await logged_in.get(f"/api/ga4?{query}")).json()
+    one, two = body["sites"]
+    assert one["compare_totals"] is not None and one["compare_series"] is not None
+    assert two["compare_totals"] is None and two["compare_series"] is None
+    assert all([s["compare"] is not None for s in c["sites"]] == [True, False] for c in body["channels"])
+    rows = (await logged_in.get(f"/api/ga4/rows?kind=landing&{query}")).json()["rows"]
+    assert {r["site_id"] for r in rows if r["compare_value"] is None} == {second["id"]}
+    assert all(r["compare_value"] is not None for r in rows if r["site_id"] == first["id"])
+    url = "/api/ga4/flows/item"
+    params = {"kind": "channel", "key": "Direct", "period": "last_7_days", "language": "all"}
+    alone = (await logged_in.get(url, params={**params, "sites": [first["id"]]})).json()
+    assert alone["compare_totals"] is not None
+    both = (await logged_in.get(url, params={**params, "sites": [first["id"], second["id"]]})).json()
+    assert both["compare_totals"] is None and [s["compare_series"] is not None for s in both["sites"]] == [True, False]
+    # 前年は、どのサイトも取り込む前なので比べない
+    year = (await logged_in.get(f"/api/ga4?{query}&compare=previous_year")).json()
+    assert year["compare"] is not None and all(s["compare_totals"] is None for s in year["sites"])
+    assert all(s["compare"] is None for c in year["channels"] for s in c["sites"])
+
+
 async def test_real_rows_and_flow(app: FastAPI, logged_in: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
     first, second = await _imported(app, logged_in, monkeypatch)
     landing = (await logged_in.get(f"/api/ga4/rows?kind=landing&site={first['id']}&language=all")).json()["rows"]
@@ -272,6 +343,14 @@ async def test_real_rows_and_flow(app: FastAPI, logged_in: AsyncClient, monkeypa
     url = "/api/ga4/flows/item"
     item = (await logged_in.get(url, params={"kind": "channel", "key": "Direct", "sites": [first["id"]], "language": "all"})).json()
     assert [s["site_id"] for s in item["sites"]] == [first["id"]] and item["totals"]["sessions"] > 0
+    # 合計は、ランディングページの行と同じ数（同じ表・同じ条件）
+    assert item["totals"]["sessions"] == sum(r["value"] for r in item["landing"])
+    assert sum(p["sessions"] for p in item["sites"][0]["series"]) == item["totals"]["sessions"]
+    hourly = await logged_in.get(
+        url, params={"kind": "source_medium", "key": "google / organic", "sites": [first["id"]], "period": "last_7_days",
+                     "compare": "none", "bucket": "hour", "language": "all"},
+    )
+    assert hourly.status_code == 200 and len(hourly.json()["sites"][0]["series"]) == 7 * 24
     source = await logged_in.get(url, params={"kind": "source_medium", "key": "google / organic", "sites": [first["id"], second["id"]]})
     assert source.status_code == 200 and len(source.json()["sites"]) == 2
     assert (await logged_in.get(url, params={"kind": "channel", "key": "Nothing", "sites": [first["id"]]})).status_code == 404

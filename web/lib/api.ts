@@ -46,9 +46,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   return data as T;
 }
 
-// 画面で選んだサイトを、問い合わせ（sites=1&sites=2）にする。行を押したときの中身を、表と同じサイトの数で出させるため
-export function sitesQuery(sites: { site_id: number }[]): string {
-  return sites.map((s) => `sites=${s.site_id}`).join("&");
+// 行を押したときの中身を聞く URL。params は行の印（key など）、query は画面全体の条件。画面で選んだサイトを
+// sites=1&sites=2 で添えて、中身を表と同じサイトの数で出させる（アクセスのクローラー・GA4 の流入）
+export function itemUrl(path: string, params: Record<string, string>, sites: { site_id: number }[], query: string): string {
+  const picked = sites.map((s) => `sites=${s.site_id}`).join("&");
+  return `${path}?${new URLSearchParams(params)}&${picked}&${query}`;
 }
 
 export function errorMessage(error: unknown): string {

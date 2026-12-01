@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { siteColor } from "@/lib/format";
+import type { SiteCounts } from "@/lib/types";
 
 // リアルタイム・SEO・アクセスの画面で共通の、サイトの選び方と色（docs/01_design/screen_design.md §3・§7・§9）
 
@@ -26,11 +27,23 @@ export function useSiteSelection(sites: { site_id: number }[] | undefined) {
   return { colors, unselected, toggle, showTotal, setShowTotal };
 }
 
-// 行のサイトごとの数から、選んだサイトの分だけを取り出す。行 × サイトの表（アクセスのクローラー・GA4 の流入）の合計と
-// 「前と比べて」を、カードの選択に合わせるため（2026-11-30 利用者の依頼）
-export function selectedCounts<T extends { site_id: number }>(counts: T[], sites: { site_id: number }[]): T[] {
+// 行 × サイトの表（アクセスのクローラー・GA4 の流入）の行の、選んだサイトの分の合計と、比べる期間の合計。
+// 表の合計と「前と比べて」を、カードの選択に合わせるため（2026-11-30 利用者の依頼）
+export function selectedSum<C>(
+  counts: SiteCounts<C>[],
+  sites: { site_id: number }[],
+  add: (list: C[]) => C,
+): { total: C; before: C | null } {
   const ids = new Set(sites.map((s) => s.site_id));
-  return counts.filter((c) => ids.has(c.site_id));
+  const mine = counts.filter((c) => ids.has(c.site_id));
+  return { total: add(mine), before: addBefore(mine.map((c) => c.compare), add) };
+}
+
+// 選んだサイトの、比べる期間の数の合計。比べないとき・比べられないサイト（比べる期間に取り込んだ数字が無い）が1つでも
+// あれば null（そのサイトを 0 と比べて、増え方を大きく出さないため。2026-12-01 のレビュー）
+export function addBefore<C>(list: (C | null)[], add: (list: C[]) => C): C | null {
+  const known = list.filter((c): c is C => c !== null);
+  return known.length === list.length ? add(known) : null;
 }
 
 // サイトを1つも選んでいないときの、グラフ・表の代わり

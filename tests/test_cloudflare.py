@@ -26,9 +26,10 @@ from glance.cloudflare.client import (
     Zone,
 )
 from glance.db.models import CfAction
-from glance.jst import JST
+from glance.jst import JST, day_start
 from glance.sync import cloudflare as cf
-from glance.sync.cloudflare import MAX_TEXT_BYTES, action_code, day_start
+from glance.sync.cloudflare import action_code
+from glance.sync.values import LONG_TEXT_BYTES
 from tests.conftest import add_site, db_query, make_syncer, other_tenant
 
 NOW = datetime(2026, 11, 20, 15, 30, tzinfo=JST)
@@ -291,8 +292,8 @@ async def test_sync_keeps_long_and_odd_user_agents(app: FastAPI, logged_in: Asyn
     assert all(o.error is None for o in outcomes)
     assert db_query(
         database_url, "SELECT max(octet_length(user_agent)), bool_or(user_agent LIKE '%%badagent%%') FROM cf_agents"
-    ) == [(MAX_TEXT_BYTES - MAX_TEXT_BYTES % 4, True)]
-    assert db_query(database_url, "SELECT max(octet_length(path)) <= %s FROM cf_paths", (MAX_TEXT_BYTES,)) == [(True,)]
+    ) == [(LONG_TEXT_BYTES - LONG_TEXT_BYTES % 4, True)]
+    assert db_query(database_url, "SELECT max(octet_length(path)) <= %s FROM cf_paths", (LONG_TEXT_BYTES,)) == [(True,)]
 
 
 class RelinkedMidway(FakeCloudflareClient):

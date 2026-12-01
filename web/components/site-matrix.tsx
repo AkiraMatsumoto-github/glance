@@ -2,13 +2,15 @@
 
 import type { ReactNode } from "react";
 
+import { SelectPrompt } from "@/components/site-selection";
 import { SiteName } from "@/components/site-name";
 import { Empty, OPEN_ROW, OpenButton } from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { NUM, cn } from "@/lib/utils";
 
 // 行 × サイトの表（docs/01_design/screen_design.md §9・§10）。行はアクセスのクローラー・GA4 のチャネル、列は各サイトと合計と「前と比べて」。
-// 「前と比べて」は、どの指標でも出す（指標で列の数が変わると、名前の列の幅が変わるため。2026-11-29）
+// 「前と比べて」は、どの指標でも出す（指標で列の数が変わると、名前の列の幅が変わるため。2026-11-29）。
+// 列のサイトは上のカードで選んだサイトで、1つも選んでいなければ表の代わりに「サイトを選んでください」
 
 type Site = { site_id: number; name: string };
 
@@ -48,6 +50,7 @@ export function SiteMatrix<R>({
   empty: ReactNode;
   onOpen?: (row: R) => void; // 行を押すと中身を開く表だけ
 }) {
+  if (sites.length === 0) return <SelectPrompt />;
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
     <Table className="min-w-[960px] table-fixed">

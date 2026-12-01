@@ -9,10 +9,11 @@ import { Ga4Cards } from "@/components/ga4/ga4-cards";
 import { Ga4Trend } from "@/components/ga4/ga4-trend";
 import { RowsTable } from "@/components/ga4/rows-table";
 import { ShareSection } from "@/components/ga4/share-section";
+import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
-import { EmptySites, useSiteSelection } from "@/components/site-selection";
+import { useSiteSelection } from "@/components/site-selection";
 import { useSync } from "@/lib/sync";
 import type { Bucket, Ga4, Ga4Rows } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -28,10 +29,9 @@ const lastRows = new Map<string, Ga4Rows>();
 export function Ga4View({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<Ga4Filter>(DEFAULT_GA4_FILTER);
   const [bucket, setBucket] = useState<Bucket>("day");
-  // 「更新」を押した回数と、GA4 の取り込みが終わった回数。どちらかが増えたら取り直す
-  const [reloads, setReloads] = useState(0);
+  // GA4 の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["ga4"]);
-  const refresh = reloads + sync.finished;
+  const refresh = sync.refresh;
   const params = ga4Params(filter);
   // 全サイトの様子と流入の中身は、推移の区切りも条件に入れる
   const withBucket = params && `${params}&bucket=${bucket}`;
@@ -52,11 +52,8 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
           data={data}
           loading={loading}
           syncing={sync.running}
-          onReload={() => {
-            // 貯めた数を読み直し、取り終えていない GA4 の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
-            setReloads((n) => n + 1);
-            sync.refresh();
-          }}
+          // 貯めた数を読み直し、取り終えていない GA4 の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
+          onReload={sync.reload}
         />
       </PageBar>
       <PageBody>
@@ -68,14 +65,15 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
         {/* 取っている間は、前の数字はそのまま出し、画面の真ん中に印を出すだけにする */}
         {loading && <LoadingIndicator />}
 
-        {/* 本物で、GA4 のサイトが無いとき・まだ取り込んでいないとき（デモは、いつも数字がある） */}
-        {data && data.sites.length === 0 && <EmptySites>サイトがありません。サイト設定で GA4 のプロパティを追加してください。</EmptySites>}
-        {data && data.sites.length > 0 && data.data_until === null && (
-          <Notice kind="warning">
-            {sync.running
-              ? "GA4 の数字を取り込んでいます。終わると出ます。"
-              : "まだ GA4 の数字がありません。ログイン中に画面を開くと、1日1回取り込みます。"}
-          </Notice>
+        {data && (
+          <ImportNotices
+            source="GA4"
+            empty="サイトがありません。サイト設定で GA4 のプロパティを追加してください。"
+            hasSites={data.sites.length > 0}
+            imported={data.data_until !== null}
+            running={sync.running}
+            schedule="1日1回"
+          />
         )}
 
         {data && data.sites.length > 0 && (

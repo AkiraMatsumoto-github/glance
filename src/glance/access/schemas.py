@@ -168,7 +168,6 @@ class SiteRef(BaseModel):
 
 
 class AccessCrawlers(BaseModel):
-    sites: list[SiteRef]  # 列の並び
     crawlers: list[CrawlerRow]  # 多い順。一覧に無いボットは最後
 
 

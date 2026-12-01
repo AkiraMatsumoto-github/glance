@@ -121,7 +121,8 @@ def test_bot_matcher_uses_the_longest_pattern() -> None:
 
 async def test_demo_crawlers_by_operator_and_site(client: AsyncClient) -> None:
     body = (await client.get("/api/demo/access/crawlers")).json()
-    assert [s["name"] for s in body["sites"]] == SITES
+    # 列のサイトは、画面が上のカードで選んだサイト（応答には持たない）
+    assert set(body) == {"crawlers"}
     crawlers = {c["key"]: c for c in body["crawlers"]}
     google = crawlers["Google"]
     # 全サイトの列（サイトの並び順）。合計は画面が選んだサイトから出すので、API は返さない（2026-11-30）

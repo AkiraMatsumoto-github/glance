@@ -13,20 +13,20 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from glance.db.models import Connection, GscPage, GscQueryPage, GscSite, Site, SitemapUrl, SyncRun
 from glance.google.client import GoogleClient, GscRow
 from glance.google.factory import GoogleFactory
 from glance.sync.common import (
-    CHUNK,
     FIRST_MONTHS,
-    OVERLAP_DAYS,
     Outcome,
     SyncLog,
     error_text,
+    insert_rows,
+    last_fetched,
     months_ago,
+    resume_from,
     span_days,
     wait_turn,
 )
@@ -115,7 +115,7 @@ class GscSync:
         self._months = months  # 過去分を取るとき、何ヶ月前の月初から取るか（None ならふだんの取り込み）
         self._google_factory = google_factory
         self._sitemaps = sitemap_fetcher
-        self._allowed_emails = {e.lower() for e in allowed_emails}
+        self._allowed_emails = allowed_emails
         self._slots = asyncio.Semaphore(GSC_CONCURRENCY)  # サイトをまたいで、同時に呼ぶ数を抑える
 
     async def run(self, site: Site, connection: Connection) -> list[Outcome]:
@@ -142,14 +142,10 @@ class GscSync:
 
         まだ数字が1日もなければ（サイトを始める前の期間など）、前回までに取り終えた日から続ける。
         """
-        backfill = months_ago(self._today, FIRST_MONTHS)
         async with self._sessions() as db:
-            latest = await db.scalar(select(func.max(model.date)).where(model.site_id == site_id))
-            if latest is None:
-                latest = await db.scalar(
-                    select(func.max(SyncRun.end_date)).where(SyncRun.site_id == site_id, SyncRun.table_name == table)
-                )
-        return backfill if latest is None else max(backfill, latest - timedelta(days=OVERLAP_DAYS))
+            stored = await db.scalar(select(func.max(model.date)).where(model.site_id == site_id))
+            latest = await last_fetched(db, site_id, table, stored)
+        return resume_from(months_ago(self._today, FIRST_MONTHS), latest)
 
     async def _days(self, site_id: int, model: GscModel, table: str) -> list[date]:
         """取る日（古い順）。ふだんは _start から今日まで。過去分を取るときは、months ヶ月前の月初から
@@ -196,8 +192,7 @@ class GscSync:
         async with self._sessions() as db:
             await wait_turn(db, model.__tablename__, site_id, day)
             await db.execute(delete(model).where(model.site_id == site_id, model.date == day))
-            for i in range(0, len(values), CHUNK):
-                await db.execute(pg_insert(model), values[i : i + CHUNK])
+            await insert_rows(db, model, values)
             await db.commit()
         return len(values)
 
@@ -276,8 +271,7 @@ class GscSync:
             async with self._sessions() as db:
                 await wait_turn(db, SITEMAP_TABLE, site.id)
                 await db.execute(delete(SitemapUrl).where(SitemapUrl.site_id == site.id))
-                for i in range(0, len(paths), CHUNK):
-                    await db.execute(pg_insert(SitemapUrl), [{"site_id": site.id, "path": p} for p in paths[i : i + CHUNK]])
+                await insert_rows(db, SitemapUrl, [{"site_id": site.id, "path": p} for p in paths])
                 await db.commit()
         except Exception as e:  # noqa: BLE001
             return await self._log.write(site, "gsc", SITEMAP_TABLE, target=target, started_at=started_at, error=error_text(e))

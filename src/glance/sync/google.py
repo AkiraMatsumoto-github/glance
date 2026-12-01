@@ -17,7 +17,7 @@ QUOTA_BACKOFF_SECONDS = 15.0  # 15秒、30秒、60秒…と待つ
 async def linked_client(
     sessions: async_sessionmaker[AsyncSession],
     google_factory: GoogleFactory,
-    allowed_emails: set[str],
+    allowed_emails: list[str],
     site: Site,
     connection: Connection,
     relink: str,
@@ -28,7 +28,7 @@ async def linked_client(
     if user is None:
         raise RuntimeError(f"紐づけた利用者がいません。{relink}")
     # 許可リストから外した人・ほかの顧客の人の許可では取らない（API は必ず同じ顧客の人を書くが、念のため）
-    if user.email.lower() not in allowed_emails:
+    if user.email.lower() not in {e.lower() for e in allowed_emails}:
         raise RuntimeError(f"紐づけた利用者が許可リストにいません。{relink}")
     if user.tenant_id != site.tenant_id:
         raise RuntimeError("紐づけた利用者が、このサイトの顧客の人ではありません")

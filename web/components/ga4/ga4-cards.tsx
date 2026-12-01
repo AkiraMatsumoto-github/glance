@@ -1,6 +1,7 @@
 "use client";
 
 import { MiniStats, Stat, SummaryCards } from "@/components/selectable-card";
+import { addBefore } from "@/components/site-selection";
 import { formatCompact, formatNumber } from "@/lib/format";
 import {
   addTotals,
@@ -16,7 +17,7 @@ import type { Ga4Site } from "@/lib/types";
 
 // GA4 の数字のカード（docs/01_design/screen_design.md §10）。並べ方は共通の SummaryCards。
 // PV・セッション・PV/セッション・UU（延べ。日ごとの人数の足し算）・滞在時間（セッションあたりのエンゲージメント時間）の順
-// （2026-11-30 利用者の決定）
+// （2026-11-30 利用者の決定）。合計の「前と比べて」は、選んだどのサイトも比べられるときだけ出す
 export function Ga4Cards({
   sites,
   selected,
@@ -35,7 +36,7 @@ export function Ga4Cards({
   onToggleTotal: (checked: boolean) => void;
 }) {
   const total = addTotals(selected.map((s) => s.totals));
-  const before = hasCompare ? addTotals(selected.flatMap((s) => s.compare_totals ?? [])) : null;
+  const before = hasCompare ? addBefore(selected.map((s) => s.compare_totals), addTotals) : null;
   const pages = pagesPerSession(total);
   const seconds = secondsPerSession(total);
   return (

@@ -54,7 +54,9 @@ export function siteSeries(
   ];
 }
 
-// 区切りごとの行（サイトごとの値と合計）。比べる期間は、何番目の区切りかでそろえて同じ行に入れる
+// 区切りごとの行（サイトごとの値と合計）。比べる期間は、何番目の区切りかでそろえて同じ行に入れる。
+// 合計の比べる線は、どのサイトも比べられるときだけ（比べられないサイト（GA4 で、比べる期間に取り込んだ数字が無い）を
+// 抜いて足すと、少なく出るため。2026-12-01 のレビュー）
 export function siteRows<S extends { site_id: number }, P>(
   sites: S[],
   points: (site: S) => P[],
@@ -67,15 +69,16 @@ export function siteRows<S extends { site_id: number }, P>(
   const first = sites[0];
   if (!first) return [];
   return points(first).map((point, i) => {
-    const compareFirst = comparePoints(first)?.[i];
-    const row: DateRow = { date: time(point), compare_date: withCompare && compareFirst ? time(compareFirst) : null };
-    for (const site of sites) {
+    const befores = sites.map((s) => comparePoints(s)?.[i]);
+    const known = befores.filter((p): p is P => p !== undefined);
+    const row: DateRow = { date: time(point), compare_date: withCompare && known[0] ? time(known[0]) : null };
+    sites.forEach((site, j) => {
       row[siteKey(site.site_id)] = value(points(site)[i]);
-      const before = comparePoints(site)?.[i];
+      const before = befores[j];
       if (row.compare_date && before) row[compareKey(siteKey(site.site_id))] = value(before);
-    }
+    });
     row[TOTAL_KEY] = total(sites.map((s) => points(s)[i]));
-    if (row.compare_date) row[compareKey(TOTAL_KEY)] = total(sites.flatMap((s) => comparePoints(s)?.[i] ?? []));
+    if (row.compare_date && known.length === sites.length) row[compareKey(TOTAL_KEY)] = total(known);
     return row;
   });
 }

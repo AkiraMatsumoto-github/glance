@@ -7,7 +7,7 @@ import { RowList } from "@/components/ga4/rows-table";
 import { Stat } from "@/components/selectable-card";
 import { type Order, OrderSwitch } from "@/components/table-parts";
 import { SiteTrend } from "@/components/trend-section";
-import { sitesQuery } from "@/lib/api";
+import { itemUrl } from "@/lib/api";
 import { formatCompact, formatDayTick, formatNumber } from "@/lib/format";
 import { formatMetricChange, formatSeconds, secondsPerSession } from "@/lib/ga4-metrics";
 import { bucketFormat, formatCountChange } from "@/lib/metrics";
@@ -73,7 +73,7 @@ export function FlowDialog({
   colors,
   onClose,
 }: {
-  endpoint: string; // /api/demo/ga4
+  endpoint: string; // /api/ga4（デモは /api/demo/ga4）
   query: string; // 画面全体の条件（期間・言語など）と区切り
   sites: { site_id: number }[]; // 上のカードで選んだサイト
   open: OpenFlow | null;
@@ -82,11 +82,7 @@ export function FlowDialog({
 }) {
   return (
     <DataDialog<FlowItem>
-      url={
-        open
-          ? `${endpoint}/flows/item?${new URLSearchParams({ kind: open.kind, key: open.key })}&${sitesQuery(sites)}&${query}`
-          : null
-      }
+      url={open ? itemUrl(`${endpoint}/flows/item`, { kind: open.kind, key: open.key }, sites, query) : null}
       size="xl"
       title={() => open?.key ?? ""}
       description={() => (open ? KIND_LABELS[open.kind] : "")}

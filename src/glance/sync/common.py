@@ -4,15 +4,17 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from glance.db.models import Site, SyncRun
+from glance.db.models import Base, Site, SyncRun
 
 CHUNK = 1_000  # 1回の INSERT に入れる行数
 # 日ごとの表（Search Console・GA4）の取る範囲（data_sources.md §1・§6）
-FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。過去分はコマンドの --months で取る）
+FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。Search Console の過去分はコマンドの --months で取る）
 OVERLAP_DAYS = 3  # 直近は確定していないので、取得済みの最終日の3日前から取り直す
 
 
@@ -27,9 +29,29 @@ async def wait_turn(db: AsyncSession, *keys: str | int | date) -> None:
     await db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest, "big", signed=True))))
 
 
+async def insert_rows(db: AsyncSession, model: type[Base], rows: list[dict[str, Any]]) -> None:
+    """行を CHUNK 行ずつ入れる。"""
+    for i in range(0, len(rows), CHUNK):
+        await db.execute(pg_insert(model), rows[i : i + CHUNK])
+
+
 def months_ago(day: date, months: int) -> date:
     index = day.year * 12 + day.month - 1 - months
     return date(index // 12, index % 12 + 1, 1)
+
+
+async def last_fetched(db: AsyncSession, site_id: int, table: str, stored: date | None) -> date | None:
+    """取得済みの最終日。ふつうは数字のある最終日（stored）。数字が1日も無ければ（サイトを始める前の期間など）、
+    前回までに取り終えた日（取得ログ）。まだ一度も取っていなければ None。"""
+    if stored is not None:
+        return stored
+    return await db.scalar(select(func.max(SyncRun.end_date)).where(SyncRun.site_id == site_id, SyncRun.table_name == table))
+
+
+def resume_from(first: date, latest: date | None) -> date:
+    """取る範囲の始まり。取得済みの最終日（latest）の OVERLAP_DAYS 日前から（直近は確定していないので取り直す）。
+    first より前は取らない。まだ一度も取っていなければ first から。"""
+    return first if latest is None else max(first, latest - timedelta(days=OVERLAP_DAYS))
 
 
 def span_days(first: date, last: date) -> list[date]:

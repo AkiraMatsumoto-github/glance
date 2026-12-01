@@ -7,12 +7,13 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from glance.ga4.schemas import OTHER
+from glance.ga4_data import OTHER
 from glance.google.client import Ga4Match, Ga4Report, Ga4ReportRow
 from glance.google.fake import FakeGoogleClient
 from glance.sync import ga4
 from glance.sync.common import months_ago
-from glance.sync.ga4 import DAILY_TABLES, HOURLY_TABLE, TOTALS, fold_pages, merge_rows, top_pages
+from glance.sync.ga4 import DAILY_TABLES, HOURLY_TABLE, PAGES, TOTALS, fold_pages, merge_rows, top_pages
+from glance.sync.values import LONG_TEXT_BYTES, SHORT_TEXT_BYTES
 from tests.conftest import add_site, at_noon, db_query, make_syncer
 
 TODAY = date(2026, 11, 20)
@@ -24,9 +25,23 @@ def test_merge_rows_to_paths() -> None:
         Ga4ReportRow(["Japanese", "/a/"], [2, 1, 3, 40, 1]),
         Ga4ReportRow(["Japanese", "/%E5%80%89%E5%BA%AB/"], [1, 0, 1, 5, 0]),
     ]
-    merged = merge_rows(TOTALS, rows)
+    merged = merge_rows(TOTALS.dims, rows)
     # クエリ文字列つきは同じページにまとめ、パーセントエンコードは解除する
     assert merged == {("Japanese", "/a/"): [3, 2, 5, 70, 1], ("Japanese", "/倉庫/"): [1, 0, 1, 5, 0]}
+
+
+def test_merge_rows_strips_control_and_clips() -> None:
+    # 第三者が送れる値（NUL の入ったパス・長い値）でも、DB に入る形にそろえる（2026-12-01 のレビュー）。そろえて同じになった行は足す
+    rows = [
+        Ga4ReportRow(["/a%00/", "A\x00", "Japanese"], [1, 10]),
+        Ga4ReportRow(["/a/", "A", "Japanese"], [2, 20]),
+        Ga4ReportRow(["/" + "あ" * 400, "い" * 400, "x" * 300], [1, 1]),
+    ]
+    merged = merge_rows(PAGES.dims, rows)
+    assert merged[("/a/", "A", "Japanese")] == [3, 30]
+    [(path, title, language)] = [key for key in merged if key[0] != "/a/"]
+    assert len(path.encode()) <= LONG_TEXT_BYTES and len(title.encode()) <= LONG_TEXT_BYTES
+    assert language == "x" * SHORT_TEXT_BYTES
 
 
 def test_fold_keeps_top_and_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,7 +54,7 @@ def test_fold_keeps_top_and_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
         ("Japanese", "/d"): [2, 0, 0, 0, 0],
         ("Japanese", "(not set)"): [1, 0, 0, 0, 0],
     }
-    keep = top_pages(merged, page_at=1, rank_metric=0)
+    keep = top_pages(merged, page_at=1)
     assert keep == {"/a", "/b", "(not set)"}
     folded = fold_pages(merged, page_at=1, keep=keep, blank={})
     # 上位2つ（全言語を足した順）と (not set) を残し、残りは言語ごとに (その他) に足す
@@ -56,7 +71,7 @@ def test_fold_pages_blanks_title(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ga4, "LANDING_TOP", 1)
     merged = {("/a", "A", "Japanese"): [5, 50], ("/b", "B", "Japanese"): [2, 10], ("/c", "C", "Japanese"): [1, 3]}
     # 閲覧ページの (その他) は、タイトルを空にする
-    assert fold_pages(merged, page_at=0, keep=top_pages(merged, page_at=0, rank_metric=0), blank={1: ""}) == {
+    assert fold_pages(merged, page_at=0, keep=top_pages(merged, page_at=0), blank={1: ""}) == {
         ("/a", "A", "Japanese"): [5, 50],
         (OTHER, "", "Japanese"): [3, 13],
     }
@@ -92,11 +107,12 @@ async def test_sync_refetches_last_days(app: FastAPI, logged_in: AsyncClient, da
     await add_site(logged_in, "900000001")
     await make_syncer(app, at_noon(TODAY)).run({"ga4"})
     before = db_query(database_url, "SELECT count(*) FROM ga4_totals")
-    # 次の日は、取得済みの最終日の3日前から取り直す（入れ直すので、同じ日の行は増えない）
+    # 次の日は、取得済みの最終日の3日前から取り直す（入れ直すので、同じ日の行は増えない）。1時間ごとは、1時間ごとの表の
+    # 最終日（昨日の19日）の3日前から、新しい昨日（20日）まで
     later = date(2026, 11, 21)
     [totals, *_rest, hourly] = await make_syncer(app, at_noon(later)).run({"ga4"})
     assert (totals.start, totals.end) == (date(2026, 11, 17), later)
-    assert (hourly.start, hourly.end) == (date(2026, 11, 17), TODAY)
+    assert (hourly.start, hourly.end) == (date(2026, 11, 16), TODAY)
     [(per_day,)] = db_query(database_url, "SELECT count(*) FROM ga4_totals WHERE date = %s", (TODAY,))
     assert db_query(database_url, "SELECT count(*) FROM ga4_totals") == [(before[0][0] + per_day,)]
 
@@ -155,6 +171,36 @@ async def test_concurrent_syncs_do_not_collide(app: FastAPI, logged_in: AsyncCli
     [(per_day,)] = db_query(database_url, "SELECT count(*) FROM ga4_totals WHERE date = %s", (TODAY,))
     assert per_day == 10
 
+
+
+class HourlyFails(FakeGoogleClient):
+    """1時間ごとの表を、ある日（FAIL_ON）だけ取れない。"""
+
+    def __init__(self, fail_on: date | None) -> None:
+        super().__init__(latency=(0, 0))
+        self.fail_on = fail_on
+
+    async def ga4_report(
+        self, property_id: str, day: date, dimensions: list[str], metrics: list[str], match: Ga4Match | None, offset: int, limit: int
+    ) -> Ga4Report:
+        if "dateHour" in dimensions and day == self.fail_on:
+            raise RuntimeError("一時的なエラー")
+        return await super().ga4_report(property_id, day, dimensions, metrics, match, offset, limit)
+
+
+@pytest.mark.parametrize("google", [HourlyFails(date(2026, 11, 10))])
+async def test_hourly_gap_is_filled_next_time(
+    app: FastAPI, logged_in: AsyncClient, database_url: str, google: HourlyFails
+) -> None:
+    # 1時間ごとの取得が途中で止まっても、次の回で抜けた日から埋まる（2026-12-01 のレビュー。初めは日ごとの表の範囲に
+    # 合わせていて、抜けた日が14日たって消えるまで0のままだった）
+    await add_site(logged_in, "900000001")
+    [*_daily, hourly] = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
+    assert hourly.error and hourly.end == date(2026, 11, 9)
+    google.fail_on = None
+    [*_daily, hourly] = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
+    assert (hourly.start, hourly.end, hourly.error) == (date(2026, 11, 6), date(2026, 11, 19), None)
+    assert db_query(database_url, "SELECT count(DISTINCT hour) FROM ga4_hourly") == [(14 * 24,)]
 
 
 async def test_new_table_is_filled_from_first_range(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:

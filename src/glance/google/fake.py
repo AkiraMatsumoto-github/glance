@@ -9,7 +9,7 @@ import asyncio
 import random
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 
 from glance.google.client import (
     AccountSummary,
@@ -27,6 +27,8 @@ from glance.google.client import (
     PropertySummary,
     Totals,
 )
+from glance.ga4_data import HOUR_FORMAT
+from glance.jst import HOURS_PER_DAY, day_start
 
 # (プロパティ ID, 名前, 1分あたりの PV の目安)
 _PROPERTIES = [
@@ -348,7 +350,8 @@ def _fake_ga4_rows(seed: str, day: date, dimensions: list[str], metrics: list[st
     combos: list[list[str]] = [[]]
     for dim in dimensions:
         # 1時間ごと（dateHour）は、その日の24時間
-        values = [day.strftime("%Y%m%d") + f"{h:02d}" for h in range(24)] if dim == "dateHour" else _GA4_VALUES[dim]
+        hours = [(day_start(day) + timedelta(hours=h)).strftime(HOUR_FORMAT) for h in range(HOURS_PER_DAY)]
+        values = hours if dim == "dateHour" else _GA4_VALUES[dim]
         combos = [combo + [value] for combo in combos for value in values]
     rows = []
     for dims in combos:

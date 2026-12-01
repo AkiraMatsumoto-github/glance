@@ -22,9 +22,9 @@ const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0, ga4: 
 const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined, refresh: () => undefined });
 
 // 画面を開いたときの取り込み（docs/01_design/screen_design.md §1）。ログイン後の画面を開くたびに API に頼む。
-// まだ取っていない紐づけがあれば、API が裏で取り込む（Search Console・Bing は紐づけごとに1日1回、
+// まだ取っていない紐づけがあれば、API が裏で取り込む（Search Console・Bing・GA4 は紐づけごとに1日1回、
 // Cloudflare は前に取ってから10分たっていれば）。取り込み中なら、終わるまで様子を聞く。
-// 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare だけを見る。2026-11-29）。
+// 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare、GA4 の画面は GA4 だけを見る）。
 // 「更新」を押したときは、その画面のソースの、取り終えていない紐づけを取る（2026-11-30 利用者の決定。失敗した後に直しても、
 // 10分・翌日まで取り直さなかった）。取り終えていれば、同じ数を取り直さない
 export function SyncProvider({ children }: { children: React.ReactNode }) {
@@ -84,12 +84,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   return <SyncContext value={{ running, finished, request, refresh }}>{children}</SyncContext>;
 }
 
-// 画面が見るソースだけの様子。running はそのどれかが取り込み中か、finished はそのどれかの取り込みが終わった回数の合計
+// 画面が見るソースだけの、取り込みの様子と「更新」（SEO・アクセス・GA4 の画面で共通）。running はそのどれかが取り込み中か。
+// refresh は「更新」を押した回数と、そのどれかの取り込みが終わった回数の和で、増えたら数字を読み直す。
+// reload は「更新」を押したとき（数字を読み直し、取り終えていない取り込みも頼む）
 export function useSync(sources: SyncSource[]) {
   const state = useContext(SyncContext);
+  const [reloads, setReloads] = useState(0);
   return {
     running: sources.some((s) => state.running.includes(s)),
-    finished: sources.reduce((n, s) => n + state.finished[s], 0),
-    refresh: () => state.refresh(sources),
+    refresh: reloads + sources.reduce((n, s) => n + state.finished[s], 0),
+    reload: () => {
+      setReloads((n) => n + 1);
+      state.refresh(sources);
+    },
   };
 }

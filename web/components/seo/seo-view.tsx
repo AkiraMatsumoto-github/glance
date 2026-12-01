@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
@@ -10,7 +11,7 @@ import { IndexSection } from "@/components/seo/index-section";
 import { RankingTable } from "@/components/seo/ranking-table";
 import { DEFAULT_FILTER, SeoBar, type SeoFilter, seoUrl } from "@/components/seo/seo-bar";
 import { SeoCards } from "@/components/seo/seo-cards";
-import { EmptySites, useSiteSelection } from "@/components/site-selection";
+import { useSiteSelection } from "@/components/site-selection";
 import { useSync } from "@/lib/sync";
 import type { Seo, SeoEngine } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -27,7 +28,7 @@ export function SeoView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<SeoFilter>(DEFAULT_FILTER);
   // Search Console・Bing の取り込みだけを見る（Cloudflare の取り込みでは「取り込み中」を出さず、読み直さない）
   const sync = useSync(["gsc", "bing"]);
-  const { data, error, loading, reload } = useCachedData<Seo>(seoUrl(endpoint, filter), lastResults, sync.finished);
+  const { data, error, loading } = useCachedData<Seo>(seoUrl(endpoint, filter), lastResults, sync.refresh);
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
   const hasCompare = data?.compare != null;
@@ -42,11 +43,8 @@ export function SeoView({ endpoint }: { endpoint: string }) {
           data={data}
           loading={loading}
           syncing={sync.running}
-          onReload={() => {
-            // 貯めた数を読み直し、取り終えていない Search Console・Bing の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
-            reload();
-            sync.refresh();
-          }}
+          // 貯めた数を読み直し、取り終えていない Search Console・Bing の取り込みも頼む（失敗したまま・前の成功から1時間たったもの）
+          onReload={sync.reload}
         />
       </PageBar>
       <PageBody>
@@ -58,16 +56,15 @@ export function SeoView({ endpoint }: { endpoint: string }) {
         {/* 取っている間は、前の数字はそのまま出し、画面の真ん中に印を出すだけにする */}
         {loading && <LoadingIndicator />}
 
-        {/* 本物で、まだ連携していないとき・まだ取り込んでいないとき（デモは、いつも数字がある） */}
-        {data && data.sites.length === 0 && (
-          <EmptySites>{ENGINE_LABELS[data.engine]}と連携しているサイトがありません。サイト設定で連携してください。</EmptySites>
-        )}
-        {data && data.sites.length > 0 && data.data_until === null && (
-          <Notice kind="warning">
-            {sync.running
-              ? `${ENGINE_LABELS[data.engine]}の数字を取り込んでいます。終わると出ます。`
-              : `まだ${ENGINE_LABELS[data.engine]}の数字がありません。ログイン中に画面を開くと、1日1回取り込みます。`}
-          </Notice>
+        {data && (
+          <ImportNotices
+            source={ENGINE_LABELS[data.engine]}
+            empty={`${ENGINE_LABELS[data.engine]} と連携しているサイトがありません。サイト設定で連携してください。`}
+            hasSites={data.sites.length > 0}
+            imported={data.data_until !== null}
+            running={sync.running}
+            schedule="1日1回"
+          />
         )}
 
         {data && data.sites.length > 0 && (

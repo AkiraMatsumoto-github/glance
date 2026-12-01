@@ -19,7 +19,7 @@
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from glance.auth.deps import CurrentUser, Db
 from glance.db.models import Connection, Site, Source, SyncRun
-from glance.jst import JST
+from glance.jst import JST, day_start
 from glance.sync.common import Outcome
 from glance.sync.runner import Syncer
 
@@ -49,7 +49,7 @@ class SyncStatus(BaseModel):
 
 def _since(now: datetime) -> ColumnElement[datetime]:
     """画面を開いたとき、取得ログを新しいとみる始まり。Search Console・Bing・GA4 は今日（日本時間）、Cloudflare は10分前。"""
-    today = datetime.combine(now.astimezone(JST).date(), time(), JST)
+    today = day_start(now.astimezone(JST).date())
     return case((Connection.source == "cloudflare", now - CLOUDFLARE_INTERVAL), else_=today)
 
 

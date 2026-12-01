@@ -182,6 +182,10 @@ export type AccessItem = {
   pages: { path: string; status: number; requests: number }[];
 };
 
+// 行 × サイトの表（アクセスのクローラー・GA4 の流入）の、行の1つのサイトの数。全サイトを、サイトの並び順で持つ。
+// compare は比べる期間のそのサイトの数（比べない・比べられないときは null）。合計と「前と比べて」は、画面で選んだサイトの数を足して出す
+export type SiteCounts<C> = C & { site_id: number; compare: C | null };
+
 // クローラー（UA を Cloudflare Radar のボットの一覧で運営会社にまとめたもの。…/crawlers）。
 // key は運営会社の名前、一覧に無いボット（判定はあるが一覧に合わないもの）は "other"
 export type CrawlerCounts = {
@@ -194,11 +198,9 @@ export type CrawlerRow = {
   key: string;
   title: string; // 運営会社の名前、または「一覧に無いボット」
   bots: string[];
-  // 全サイト（サイトの並び順）。compare は比べる期間のそのサイトの数（指標ごとの「前と比べて」）。比べないときは null。
-  // 合計と「前と比べて」は、画面で選んだサイトの数を足して出す
-  sites: (CrawlerCounts & { site_id: number; compare: CrawlerCounts | null })[];
+  sites: SiteCounts<CrawlerCounts>[];
 };
-export type AccessCrawlers = { sites: { site_id: number; name: string }[]; crawlers: CrawlerRow[] };
+export type AccessCrawlers = { crawlers: CrawlerRow[] };
 export type CrawlerItem = {
   title: string;
   bots: string[];
@@ -225,6 +227,7 @@ export type Ga4Site = {
   site_id: number;
   name: string;
   totals: Ga4Totals;
+  // 比べないとき・比べられないとき（本物で、比べる期間の初日より前に取り込んだ数字が無い）は null
   compare_totals: Ga4Totals | null;
   series: Ga4Point[];
   compare_series: Ga4Point[] | null;
@@ -232,9 +235,7 @@ export type Ga4Site = {
 // 流入の表（チャネル・参照元/メディア × サイト）の1行
 export type FlowRow = {
   key: string; // チャネル（Organic Search など）・参照元/メディア（google / organic など）。GA4 の値のまま（英語）
-  // 全サイト（サイトの並び順）。compare は比べる期間のそのサイトの数。比べないときは null。
-  // 合計と「前と比べて」は、画面で選んだサイトの数を足して出す
-  sites: (Ga4Counts & { site_id: number; compare: Ga4Counts | null })[];
+  sites: SiteCounts<Ga4Counts>[];
 };
 export type Share = { key: string; sessions: number };
 export type SiteShares = { site_id: number; device: Share[]; new_vs_returning: Share[] };
@@ -257,18 +258,18 @@ export type Ga4Row = {
   key: string;
   title: string | null;
   value: number;
-  compare_value: number | null;
+  compare_value: number | null; // 比べない・比べられないときは null。比べる期間に無ければ 0
   page_views: number | null;
   engagement_seconds: number | null;
 };
 export type Ga4Rows = { kind: Ga4RowKind; rows: Ga4Row[] };
-// チャネル・参照元/メディアの行を押したときの中身（/api/demo/ga4/flows/item）
+// チャネル・参照元/メディアの行を押したときの中身（…/flows/item）
 export type FlowKind = "channel" | "source_medium";
 export type FlowPoint = { time: string; sessions: number };
 export type FlowItem = {
   bucket: Bucket;
   totals: Ga4Counts; // 選んだサイトの合計
-  compare_totals: Ga4Counts | null;
+  compare_totals: Ga4Counts | null; // 比べないとき・選んだサイトに比べられないサイトがあるときは null
   sites: { site_id: number; name: string; series: FlowPoint[]; compare_series: FlowPoint[] | null }[]; // 選んだサイト
   landing: Ga4Row[]; // そこから入ったランディングページ（選んだサイト。表と同じ形）
 };

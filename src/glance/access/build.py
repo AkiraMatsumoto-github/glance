@@ -254,9 +254,7 @@ def crawlers(
         )
         for key, every in groups.items()
     ]
-    return AccessCrawlers(
-        sites=sites, crawlers=sorted(rows, key=lambda r: (r.key == OTHER_KEY, -sum(s.requests for s in r.sites), r.key))
-    )
+    return AccessCrawlers(crawlers=sorted(rows, key=lambda r: (r.key == OTHER_KEY, -sum(s.requests for s in r.sites), r.key)))
 
 
 def crawler(

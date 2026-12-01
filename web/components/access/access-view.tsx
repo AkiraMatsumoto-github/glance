@@ -8,10 +8,11 @@ import { AccessChart } from "@/components/access/access-chart";
 import { AgentTable, PageTable } from "@/components/access/access-tables";
 import { CrawlerDialog, CrawlerTable } from "@/components/access/crawler-table";
 import { ItemDialog, type OpenItem } from "@/components/access/item-dialog";
+import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { LabeledSelect, PageBar, PageBody } from "@/components/page-bar";
-import { EmptySites, useSiteSelection } from "@/components/site-selection";
+import { useSiteSelection } from "@/components/site-selection";
 import { useSync } from "@/lib/sync";
 import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -26,11 +27,9 @@ const lastCrawlers = new Map<string, AccessCrawlers>();
 // 開いたとき・条件を変えたとき・「更新」を押したとき・取り込みが終わったときに取る。「更新」は取り込みも頼む
 export function AccessView({ endpoint }: { endpoint: string }) {
   const [filter, setFilter] = useState<AccessFilter>(DEFAULT_ACCESS_FILTER);
-  const [reloads, setReloads] = useState(0);
-  // Cloudflare の取り込みだけを見る
+  // Cloudflare の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["cloudflare"]);
-  // 「更新」を押した回数と、取り込みが終わった回数。どちらかが増えたら取り直す
-  const refresh = reloads + sync.finished;
+  const refresh = sync.refresh;
   const query = accessQuery(filter);
   const overview = useCachedData<Access>(`${endpoint}?${query}`, lastResults, refresh);
   const data = overview.data;
@@ -60,11 +59,8 @@ export function AccessView({ endpoint }: { endpoint: string }) {
           data={data}
           loading={loading}
           syncing={sync.running}
-          onReload={() => {
-            // 貯めた数を読み直し、取り終えていない Cloudflare の取り込みも頼む（終わるとまた読み直す）
-            setReloads((n) => n + 1);
-            sync.refresh();
-          }}
+          // 貯めた数を読み直し、取り終えていない Cloudflare の取り込みも頼む（終わるとまた読み直す）
+          onReload={sync.reload}
         />
       </PageBar>
       <PageBody>
@@ -76,16 +72,14 @@ export function AccessView({ endpoint }: { endpoint: string }) {
         {/* 取っている間は、前の数字はそのまま出し、画面の真ん中に印を出すだけにする */}
         {loading && <LoadingIndicator />}
 
-        {/* 本物で、まだ連携していないとき・まだ取り込んでいないとき（デモは、いつも数字がある） */}
-        {data && data.sites.length === 0 && (
-          <EmptySites>Cloudflare と連携しているサイトがありません。サイト設定で連携してください。</EmptySites>
-        )}
-        {data && data.sites.length > 0 && data.fetched_at === null && (
-          <Notice kind="warning">
-            {sync.running
-              ? "Cloudflare の数字を取り込んでいます。終わると出ます。"
-              : "まだ Cloudflare の数字がありません。ログイン中に画面を開くと取り込みます。"}
-          </Notice>
+        {data && (
+          <ImportNotices
+            source="Cloudflare"
+            empty="Cloudflare と連携しているサイトがありません。サイト設定で連携してください。"
+            hasSites={data.sites.length > 0}
+            imported={data.fetched_at !== null}
+            running={sync.running}
+          />
         )}
 
         {data && data.sites.length > 0 && (

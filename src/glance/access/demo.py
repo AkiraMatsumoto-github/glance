@@ -55,7 +55,13 @@ class DemoSite:
 _PER_HOUR = [4200, 1600, 900, 280, 1100]
 SITES = [DemoSite(i + 1, name, n) for i, ((_, name), n) in enumerate(zip(DEMO_SITES, _PER_HOUR, strict=True))]
 SITE_BY_ID = {s.site_id: s for s in SITES}
-SITE_REFS = [SiteRef(site_id=s.site_id, name=s.name) for s in SITES]
+
+
+def _refs(sites: list[DemoSite]) -> list[SiteRef]:
+    return [SiteRef(site_id=s.site_id, name=s.name) for s in sites]
+
+
+SITE_REFS = _refs(SITES)
 
 
 @dataclass(frozen=True)
@@ -508,8 +514,8 @@ def demo_access_crawler(
 ) -> CrawlerItem | None:
     """クローラーの行の中身。画面で選んだサイト（site_ids）だけで作る（本物と同じ。glance/access/service.py）。"""
     w, before = windows(period, compare, now)
-    sites, refs = selected_sites(SITES, site_ids), selected_sites(SITE_REFS, site_ids)
-    if sites is None or refs is None:
+    sites = selected_sites(SITES, site_ids)
+    if sites is None:
         return None
     every = _crawler_groups(sites, w, now).get(key)
     if not every:
@@ -518,7 +524,7 @@ def demo_access_crawler(
     return build.crawler(
         key,
         w,
-        refs,
+        _refs(sites),
         every,
         then,
         [row for m in every for row in _status_rows(m.agent)],

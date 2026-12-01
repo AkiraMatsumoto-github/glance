@@ -15,7 +15,7 @@ UA はほぼ全部を持つ。呼び出しの上限（5分で300回）に当た�
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import delete, func, select
@@ -26,6 +26,7 @@ from glance.auth.crypto import TokenCipher
 from glance.cloudflare.client import GRAPHQL_LIMIT, CloudflareClient, CloudflareRateLimited, Row, Traffic, Zone
 from glance.cloudflare.routes import CLOUDFLARE_TOKENS
 from glance.db.models import (
+    Base,
     CfAction,
     CfAgent,
     CfAgentStat,
@@ -41,7 +42,8 @@ from glance.db.models import (
 )
 from glance.jst import JST
 from glance.keys import site_secret
-from glance.sync.common import CHUNK, Outcome, SyncLog, error_text, wait_turn
+from glance.sync.common import CHUNK, Outcome, SyncLog, error_text, insert_rows, wait_turn
+from glance.sync.values import LONG_TEXT_BYTES, clip
 
 FIRST_DAYS = 32  # 初めて取るときの日数（Cloudflare に残っている長さ）
 HOURLY_HOURS = 48  # 1時間ごとに持つ長さ（直近24時間と、比べる前の24時間）
@@ -52,10 +54,6 @@ RADAR_MAX_AGE = timedelta(days=1)
 CONCURRENCY = 4  # Cloudflare を同時に呼ぶ数（サイトをまたいで）
 RETRIES = 5
 BACKOFF_SECONDS = 15.0  # 上限に当たったら、15秒・30秒・60秒…と待つ
-# UA・パスを切る長さ（UTF-8 のバイト数）。一意の索引に入る長さ（約2,700バイト）より短くする。
-# UA は訪れる人が自由に決められるので、並外れて長いもの・4バイトの文字だけのものも来る（2026-11-29 レビューの対応。
-# 初めは文字数で切っていて、4バイトの文字の長い UA が1件あると、その日の取り込みが毎回止まった）
-MAX_TEXT_BYTES = 1_000
 
 DAY_TABLE = "cf_day"
 HOUR_TABLE = "cf_hour"
@@ -96,21 +94,14 @@ def action_code(action: str | None) -> CfAction:
     return CfAction.NONE
 
 
-def day_start(day: date) -> datetime:
-    return datetime.combine(day, time(), JST)
-
-
-def clip(text: str | None) -> str:
-    """UA・パスを、DB の一意の索引に入る長さに切る。DB の文字列に入れられない NUL は除く。"""
-    return (text or "").replace("\x00", "").encode()[:MAX_TEXT_BYTES].decode(errors="ignore")
-
-
+# UA・パスは、一意の索引に入る長さに切る。UA は訪れる人が自由に決められるので、並外れて長いもの・4バイトの文字だけのものも
+# 来る（2026-11-29 レビューの対応。初めは文字数で切っていて、4バイトの文字の長い UA が1件あると、その日の取り込みが毎回止まった）
 def _agent(row: Row) -> tuple[str, str]:
-    return clip(row.user_agent), row.verified or ""
+    return clip(row.user_agent or "", LONG_TEXT_BYTES), row.verified or ""
 
 
 def _path(row: Row) -> str:
-    return clip(row.path)
+    return clip(row.path or "", LONG_TEXT_BYTES)
 
 
 class LinkChanged(Exception):
@@ -345,7 +336,7 @@ class CloudflareSync:
                     delete(model).where(model.site_id == site_id, model.granularity == granularity, model.at.in_(slots))
                 )
             base = {"site_id": site_id, "granularity": granularity}
-            tables: list[tuple[type, list[dict[str, Any]]]] = [
+            tables: list[tuple[type[Base], list[dict[str, Any]]]] = [
                 (CfSiteStat, [{**base, "at": at, **v} for at, v in site_rows.items()]),
                 (CfAgentStat, [{**base, "at": at, "agent_id": a, "status": s, "action": c, "requests": n}
                                for (at, a, s, c), n in agent_rows.items()]),
@@ -356,8 +347,7 @@ class CloudflareSync:
             ]
             count = 0
             for model, values in tables:
-                for i in range(0, len(values), CHUNK):
-                    await db.execute(pg_insert(model), values[i : i + CHUNK])
+                await insert_rows(db, model, values)
                 count += len(values)
             await db.commit()
         return count

@@ -9,6 +9,9 @@ GA4・Search Console・Bing・Cloudflare のデータを取り込み、管理コ
 - リアルタイム（`/`）: Google でログインし、GA4 のリアルタイムの数字を出す
 - SEO（`/seo`）: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ）。
   取り込みは、ログイン中に画面を開いたときに API が裏で行う（連携ごとに1日1回。新しいサイトは3ヶ月前の月初から。[technical_design.md](docs/01_design/technical_design.md) §6.5）
+- GA4（`/ga4`）: GA4 から取り込んだ数字（PV・セッション・UU・滞在時間の推移、チャネル・参照元/メディア、デバイス・新規/リピーター、
+  ページ・国・イベント）。取り込みは、ログイン中に画面を開いたときに API が裏で行う（サイトごとに1日1回。新しいサイトは3ヶ月前の
+  月初から。1時間ごとの数字は直近14日だけ。[technical_design.md](docs/01_design/technical_design.md) §6.7、[screen_design.md](docs/01_design/screen_design.md) §10）
 - サイト設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing・Cloudflare の連携
 - デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
 - アクセス（`/access`）: Cloudflare から取り込んだリクエストの数字（クローラー・UA・ページ・ブロック・チャレンジ。IP は取らない）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）。
@@ -51,12 +54,12 @@ Google・Bing を使わずに、ダミーの数字で動かすこともできる
    ```
 
 4. http://localhost:3100 を開き、「Google でログイン」→「サイト設定」で GA4 のプロパティを追加 →「リアルタイム」。
-5. Search Console・Bing の数字を見るときは、「サイト設定」で連携する。ログイン中に画面を開くと、API が裏で取り込む（連携ごとに1日1回。SEO の画面に「取り込み中…」が出て、終わると数字が出る）。
+5. Search Console・Bing の数字を見るときは、「サイト設定」で連携する（GA4 は、プロパティを追加したサイトの分を取り込む）。ログイン中に画面を開くと、API が裏で取り込む（連携ごとに1日1回。SEO・GA4 の画面に「取り込み中…」が出て、終わると数字が出る）。
    手で取りたいとき・様子を見たいときは、取り込みのコマンドも使える（表・期間・行数・成否を1行ずつ出す）:
 
    ```bash
-   uv run python -m glance.sync                 # 連携した全サイトの Search Console・Bing・Cloudflare
-   uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare も選べる。--site <サイト ID> で絞れる）
+   uv run python -m glance.sync                 # 連携した全サイトの Search Console・Bing・Cloudflare・GA4
+   uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare・ga4 も選べる。--site <サイト ID> で絞れる）
    uv run python -m glance.sync --months 16     # Search Console の過去分（初回は3ヶ月前からなので、それより前が要るとき）
    ```
 
