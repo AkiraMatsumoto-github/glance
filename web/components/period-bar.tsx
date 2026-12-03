@@ -17,8 +17,9 @@ import type { CompareName } from "@/lib/types";
 // 入りきらないときは折り返す。PC は期間の操作をまとめて詰め、スマホは1つずつ折り返す（‹ 日付 › はまとめて）。
 // スマホは、期間の操作と「更新」を1行に収める（2026-12-03 利用者の決定）。そのため、カレンダーの印を出さず、「更新」は ↻ の印
 // だけ、取り込み中は回る印だけにする。画面ごとの操作（SEO の Google/Bing）は、先頭に置くと1行に入りきらない幅（512px 未満。
-// Google/Bing を先頭にして1行に要るのは約490px）だけ2行目に回し（行の幅いっぱいを取らせ、「更新」の後ろに並ばないように
-// する）、それより広ければ左端のまま
+// Google/Bing を先頭にして1行に要るのは約490px）では、行の幅いっぱいを取らせて1行目に置き、期間の操作と「更新」を2行目
+// （固定バーは画面の下なので、下のメニューのすぐ上）にする（2026-12-03 利用者の決定。初めは Google/Bing を2行目にしていた）。
+// それより広ければ左端に並べる
 
 type Choice<T extends string> = { value: T; label: string };
 
@@ -75,7 +76,7 @@ export function PeriodBar<P extends string, C extends CompareName>({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-x-5">
-      {leading && <div className="flex max-[32rem]:order-last max-[32rem]:basis-full">{leading}</div>}
+      {leading && <div className="flex max-[32rem]:basis-full">{leading}</div>}
       <div className="flex items-center gap-x-1.5 max-sm:contents">
         <LabeledSelect
           label="期間"

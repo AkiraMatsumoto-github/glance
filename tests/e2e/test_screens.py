@@ -214,7 +214,8 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     assert dialog.get_by_role("button", name="保存", exact=True).is_disabled()
     page.keyboard.press("Escape")
 
-    # スマホでは、ヘッダーを出さず、メニューを画面の下に印だけで並べる（2026-12-03 利用者の決定）。印を押すと画面を移る
+    # スマホでは、ヘッダーを出さず、メニューを画面の下に印だけで並べ、固定バーはそのすぐ上に置く（2026-12-03 利用者の決定）。
+    # 印を押すと画面を移る
     page.set_viewport_size({"width": 390, "height": 700})
     nav = page.get_by_role("navigation")
     box = nav.bounding_box()
@@ -222,6 +223,11 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(page.get_by_role("link", name="Glance")).to_be_hidden()
     nav.get_by_role("link", name="SEO").click()
     expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
+    # SEO の固定バーは2行（1行目が Google/Bing、2行目が期間の操作と「更新」）で、2行目がメニューのすぐ上
+    refresh = page.get_by_role("button", name="更新").bounding_box()
+    engine = page.get_by_role("button", name="Google").bounding_box()
+    assert refresh is not None and engine is not None
+    assert engine["y"] < refresh["y"] < box["y"] < refresh["y"] + refresh["height"] + 20
 
 
 def test_policy_pages(page: Page, base_url: str) -> None:
