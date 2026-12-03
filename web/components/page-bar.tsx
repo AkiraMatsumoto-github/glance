@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 // スマホは、並びの最後に回し（main は縦並び）、画面の下のメニュー（高さ 56px）のすぐ上に付け、上の線で区切る
 export function PageBar({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky z-20 bg-surface supports-backdrop-filter:bg-surface/80 supports-backdrop-filter:backdrop-blur-md max-sm:order-last max-sm:bottom-14 max-sm:border-t sm:top-14 sm:border-b">
+    <div className="sticky z-20 bg-surface supports-backdrop-filter:bg-surface/50 supports-backdrop-filter:backdrop-blur-md max-sm:order-last max-sm:bottom-14 max-sm:border-t sm:top-14 sm:border-b">
       <div className="mx-auto max-w-6xl space-y-1.5 px-4 py-2.5 sm:px-6">{children}</div>
     </div>
   );
