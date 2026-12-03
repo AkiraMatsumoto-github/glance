@@ -29,7 +29,7 @@ from glance.db.models import (
     SyncRun,
 )
 from glance.page_titles import page_titles
-from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period
+from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period, shift_range
 from glance.report import TOP, Span
 from glance.seo.periods import Engine, default_data_until
 from glance.seo.schemas import (
@@ -222,6 +222,7 @@ async def seo_report(
     engine: Engine,
     period: PeriodName,
     compare: CompareName,
+    shift: int,
     today: date,
     start: date | None = None,
     end: date | None = None,
@@ -241,7 +242,8 @@ async def seo_report(
     latest = (
         await db.scalar(select(func.max(daily_model.date)).where(daily_model.site_id.in_(site_ids))) if site_ids else None
     )
-    current = resolve_period(period, latest or default_data_until(engine, today), start, end)
+    until = latest or default_data_until(engine, today)
+    current = shift_range(period, resolve_period(period, until, start, end), shift, until)
     previous = resolve_compare(compare, period, current)
     daily = await _daily(db, engine, site_ids, current) if site_ids else {}
     before = await _daily(db, engine, site_ids, previous) if site_ids and previous else {}

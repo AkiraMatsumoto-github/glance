@@ -247,7 +247,6 @@ export type Ga4 = {
   compare: Span | null;
   bucket: Bucket;
   data_until: string | null; // 丸1日の数字がある最終日（今日は途中なので昨日まで）。本物で、まだ何も取り込んでいなければ null
-  fetched_at: string | null; // 今日の数字を取り込んだ時刻（今日の数字は、この時刻までの途中の数）。まだ今日の分が無ければ null
   hourly_from: string; // 1時間ごとの数字がある最初の日（期間も比べる期間もこの日から後のときだけ、1時間ごとを選べる）
   languages: string[]; // 1つ選べる言語（期間のセッションの多い順）
   sites: Ga4Site[];

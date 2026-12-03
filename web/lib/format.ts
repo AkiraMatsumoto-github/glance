@@ -35,7 +35,7 @@ function dateParts(isoDate: string): { year: number; month: number; day: number;
   return { year, month, day, weekday };
 }
 
-// 軸の目盛り（11/23）
+// 軸の目盛りと固定バーの期間（11/23）
 export function formatShortDate(isoDate: string): string {
   const { month, day } = dateParts(isoDate);
   return `${month}/${day}`;
@@ -47,19 +47,32 @@ export function formatDate(isoDate: string, { year = false, weekday = false } = 
   return `${year ? `${p.year}年` : ""}${p.month}月${p.day}日${weekday ? `（${p.weekday}）` : ""}`;
 }
 
-// 期間（2026年10月27日〜11月23日）。終わりの年は、始まりと違うときだけ書く
-export function formatRange(start: string, end: string): string {
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  return `${formatDate(start, { year: true })}〜${formatDate(end, { year: !sameYear })}`;
+// 固定バーの期間（11/26〜12/2。1日だけなら 12/3（木））。年は、今年（日本時間）でない日にだけ付ける（2025/12/1〜12/31）
+// （2026-12-03 利用者の決定。初めは「2026年11月26日〜12月2日（7日間）を ◯ と比べる」と、年・日数・比べる期間まで出していた）
+export function formatPeriod(start: string, end: string): string {
+  const thisYear = Number(jstDate(new Date().toISOString()).slice(0, 4));
+  const startYear = dateParts(start).year;
+  const short = (isoDate: string, year: boolean) => `${year ? `${dateParts(isoDate).year}/` : ""}${formatShortDate(isoDate)}`;
+  const first = short(start, startYear !== thisYear);
+  if (start === end) return `${first}（${dateParts(start).weekday}）`;
+  return `${first}〜${short(end, dateParts(end).year !== startYear)}`;
 }
+
+function utcDay(isoDate: string): number {
+  const { year, month, day } = dateParts(isoDate);
+  return Date.UTC(year, month - 1, day);
+}
+
+const DAY_MS = 86_400_000;
 
 // 期間の日数（両端を含む）
 export function countDays(start: string, end: string): number {
-  const utc = (iso: string) => {
-    const { year, month, day } = dateParts(iso);
-    return Date.UTC(year, month - 1, day);
-  };
-  return (utc(end) - utc(start)) / 86_400_000 + 1;
+  return (utcDay(end) - utcDay(start)) / DAY_MS + 1;
+}
+
+// days 日後の日付（前なら負の数）
+export function addDays(isoDate: string, days: number): string {
+  return new Date(utcDay(isoDate) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
 // サイトの色。並び順に --series-1〜8 を割り当て、9サイト目からは灰色の「その他」（色は作らない。同 §2.2）
@@ -80,7 +93,6 @@ const jstParts = new Intl.DateTimeFormat("ja-JP", {
   month: "numeric",
   day: "numeric",
   hour: "numeric",
-  minute: "2-digit",
   weekday: "short",
   hourCycle: "h23",
 });
@@ -89,10 +101,10 @@ function partsOf(iso: string): Record<string, string> {
   return Object.fromEntries(jstParts.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
 }
 
-// 11月29日 14:32（年・曜日は要るところだけ）
-export function formatDateTime(iso: string): string {
+// 時刻つきの値の、日本時間の日付（2026-11-23）
+export function jstDate(iso: string): string {
   const p = partsOf(iso);
-  return `${p.month}月${p.day}日 ${p.hour}:${p.minute}`;
+  return `${p.year}-${p.month.padStart(2, "0")}-${p.day.padStart(2, "0")}`;
 }
 
 // 符号付きの差（+12%・-0.5pt）。0 になる差は「±0」

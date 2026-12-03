@@ -186,8 +186,10 @@ async def _site_series(db: AsyncSession, site_ids: list[int], w: Window) -> dict
     return {site_id: list(p.values()) for site_id, p in points.items()}
 
 
-async def access_overview(db: AsyncSession, tenant_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime) -> Access:
-    w, before = windows(period, compare, now)
+async def access_overview(
+    db: AsyncSession, tenant_id: int, period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
+) -> Access:
+    w, before = windows(period, compare, shift, now)
     sites = await linked_sites(db, tenant_id)
     ids = [s.site_id for s in sites]
     return build.overview(
@@ -204,12 +206,12 @@ async def access_overview(db: AsyncSession, tenant_id: int, period: AccessPeriod
 
 
 async def access_site(
-    db: AsyncSession, tenant_id: int, site_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime
+    db: AsyncSession, tenant_id: int, site_id: int, period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
 ) -> AccessSiteDetail | None:
     site = await _linked_site(db, tenant_id, site_id)
     if site is None:
         return None
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     compared = {a.key: a.requests for a in await _agent_counts(db, [site.site_id], before)} if before else None
     pages = await db.execute(
         select(CfPath.path, *_sums(CfPageStat))
@@ -311,12 +313,13 @@ async def access_item(
     value: str,
     period: AccessPeriod,
     compare: AccessCompare,
+    shift: int,
     now: datetime,
 ) -> AccessItem | None:
     site = await _linked_site(db, tenant_id, site_id)
     if site is None:
         return None
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     if kind == "agent":
         return await _agent_item(db, site, value, w, before)
     return await _page_item(db, site, value, w, before)
@@ -335,9 +338,9 @@ async def _crawler_groups(
 
 
 async def access_crawlers(
-    db: AsyncSession, tenant_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime
+    db: AsyncSession, tenant_id: int, period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
 ) -> AccessCrawlers:
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     sites = await linked_sites(db, tenant_id)
     groups, previous = await _crawler_groups(db, [s.site_id for s in sites], w, before)
     return build.crawlers(sites, groups, previous)
@@ -366,11 +369,12 @@ async def access_crawler(
     site_ids: list[int],
     period: AccessPeriod,
     compare: AccessCompare,
+    shift: int,
     now: datetime,
 ) -> CrawlerItem | None:
     """クローラーの行の中身。画面で選んだサイト（site_ids）だけで作る（表と同じサイトの数にするため）。
     紐づけていないサイト・ほかの顧客のサイトが入っていれば None（無いのと同じ）。"""
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     sites = selected_sites(await linked_sites(db, tenant_id), site_ids)
     if sites is None:
         return None

@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any
 
 from glance.demo_data import TOPICS, demo_pages
-from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period
+from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period, shift_range
 from glance.report import TOP, Span
 from glance.seo.periods import Engine, default_data_until
 from glance.seo.schemas import (
@@ -184,12 +184,13 @@ def demo_seo(
     engine: Engine,
     period: PeriodName,
     compare: CompareName,
+    shift: int,
     today: date,
     start: date | None = None,
     end: date | None = None,
 ) -> Seo:
     until = default_data_until(engine, today)
-    current = resolve_period(period, until, start, end)
+    current = shift_range(period, resolve_period(period, until, start, end), shift, until)
     previous = resolve_compare(compare, period, current)
     sites = []
     for site in SITES:

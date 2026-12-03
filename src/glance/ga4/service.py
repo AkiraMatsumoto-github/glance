@@ -3,7 +3,6 @@
 応答の形（glance/ga4/schemas.py）と組み立て（glance/ga4/build.py）はデモ（glance/ga4/demo.py）と共通。ここで作るのは数だけ。
 - サイトは、GA4 を紐づけた（接続設定の紐づけ先がある）ものだけ。サイトの並び順。
 - data_until は、丸1日の数字がある最終日（今日は途中なので昨日まで）。まだ何も無ければ None。期間は、これに関わらず昨日までで決める。
-  fetched_at は、今日の数字を取り込んだ時刻（今日の数字は、この時刻までの途中の数）。
 - 言語のフィルターは、期間に出てくる言語から build.language_matches で選んで絞る。「ランディングページなしを除く」は、
   ランディングページを持つ表は landing_page、1時間ごとの表は no_landing で絞る（閲覧ページ・ユーザー数は絞らない）。
 - 比べる期間の数は、比べる期間の初日より前から取り込んだ数字があるサイトだけで出す（ほかのサイトは「前と比べて」を出さない）。
@@ -31,7 +30,6 @@ from glance.db.models import (
     Ga4Hourly,
     Ga4Users,
     Site,
-    SyncRun,
 )
 from glance.ga4 import build
 from glance.ga4.build import Periods, RowCount
@@ -135,6 +133,7 @@ async def _context(
     tenant_id: int,
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     now: datetime,
     start: date | None,
     end: date | None,
@@ -147,17 +146,7 @@ async def _context(
     )
     sites = [_Site(site_id, name) for site_id, name in found]
     latest = await db.scalar(select(func.max(Ga4DailyTotal.date)).where(Ga4DailyTotal.site_id.in_([s.site_id for s in sites])))
-    return sites, build.periods(period, compare, now, latest, start, end)
-
-
-async def _fetched_at(db: AsyncSession, site_ids: list[int], today: date) -> datetime | None:
-    """今日の数字を取り込んだ時刻（全体の表を今日まで取れた、いちばん新しい回の始まり）。まだ今日の分が無ければ None。"""
-    at = await db.scalar(
-        select(func.max(SyncRun.started_at)).where(
-            SyncRun.site_id.in_(site_ids), SyncRun.table_name == Ga4DailyTotal.__tablename__, SyncRun.end_date >= today
-        )
-    )
-    return at.astimezone(JST) if at else None
+    return sites, build.periods(period, compare, shift, now, latest, start, end)
 
 
 async def _languages(db: AsyncSession, site_ids: list[int], ranges: Sequence[Range]) -> list[str]:
@@ -295,6 +284,7 @@ async def ga4_report(
     tenant_id: int,
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
@@ -302,8 +292,8 @@ async def ga4_report(
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    sites, p = await _context(db, tenant_id, period, compare, now, start, end)
-    build.check_bucket(bucket, p)
+    sites, p = await _context(db, tenant_id, period, compare, shift, now, start, end)
+    bucket = build.bucket_for(bucket, p)
     site_ids = [s.site_id for s in sites]
     scope = await _scope(db, site_ids, p, language, exclude_no_landing)
     then = await _compare(db, scope, p)
@@ -321,7 +311,6 @@ async def ga4_report(
     return build.overview(
         p,
         bucket,
-        await _fetched_at(db, site_ids, p.today),
         await _languages(db, site_ids, [p.current]),
         [
             Ga4Site(
@@ -378,6 +367,7 @@ async def ga4_rows(
     wanted: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     language: str,
     exclude_no_landing: bool,
     now: datetime,
@@ -386,7 +376,7 @@ async def ga4_rows(
 ) -> Ga4Rows | None:
     """表の行。画面で選んだサイト（wanted）だけで作る（上のカードの選択と連動させる。2026-12-01 利用者の依頼）。
     GA4 を紐づけた自分の顧客のサイトでない番号が入っていれば None。"""
-    all_sites, p = await _context(db, tenant_id, period, compare, now, start, end)
+    all_sites, p = await _context(db, tenant_id, period, compare, shift, now, start, end)
     sites = selected_sites(all_sites, wanted)
     if sites is None:
         return None
@@ -411,6 +401,7 @@ async def ga4_flow(
     wanted: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
@@ -420,8 +411,8 @@ async def ga4_flow(
 ) -> FlowItem | None:
     """チャネル・参照元/メディアの中身。画面で選んだサイト（wanted）だけで作る（表と同じサイトの数にするため）。
     期間にセッションが無い・GA4 を紐づけた自分の顧客のサイトでない番号が入っていれば None。"""
-    all_sites, p = await _context(db, tenant_id, period, compare, now, start, end)
-    build.check_bucket(bucket, p)
+    all_sites, p = await _context(db, tenant_id, period, compare, shift, now, start, end)
+    bucket = build.bucket_for(bucket, p)
     sites = selected_sites(all_sites, wanted)
     if sites is None:
         return None

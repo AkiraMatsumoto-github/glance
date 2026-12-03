@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from glance.auth.deps import CurrentUser, Db
 from glance.jst import JST
 from glance.periods import CompareName, PeriodError, PeriodName
+from glance.query import Shift
 from glance.seo.demo import demo_seo
 from glance.seo.periods import Engine
 from glance.seo.schemas import Seo
@@ -25,11 +26,12 @@ async def seo(
     engine: Engine = "google",
     period: PeriodName = "last_28_days",
     compare: CompareName = "previous_period",
+    shift: Shift = 0,
     start: date | None = None,
     end: date | None = None,
 ) -> Seo:
     try:
-        return await seo_report(db, user.tenant_id, engine, period, compare, datetime.now(JST).date(), start, end)
+        return await seo_report(db, user.tenant_id, engine, period, compare, shift, datetime.now(JST).date(), start, end)
     except PeriodError as e:
         raise e.app_error() from e
 
@@ -39,11 +41,12 @@ async def demo(
     engine: Engine = "google",
     period: PeriodName = "last_28_days",
     compare: CompareName = "previous_period",
+    shift: Shift = 0,
     start: date | None = None,
     end: date | None = None,
 ) -> Seo:
     # ログイン不要。ダミーの数字だけを返し、DB・Google・Bing・利用者のデータには触れない
     try:
-        return demo_seo(engine, period, compare, datetime.now(JST).date(), start, end)
+        return demo_seo(engine, period, compare, shift, datetime.now(JST).date(), start, end)
     except PeriodError as e:
         raise e.app_error() from e

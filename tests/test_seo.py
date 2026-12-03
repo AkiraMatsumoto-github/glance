@@ -1,11 +1,11 @@
 """SEO の画面の期間の計算と、デモ用の API。"""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from httpx import AsyncClient
 
-from glance.periods import PeriodError, Range, resolve_compare, resolve_period
+from glance.periods import MAX_SHIFT, PeriodError, Range, resolve_compare, resolve_period
 
 UNTIL = date(2026, 11, 23)
 
@@ -74,6 +74,18 @@ async def test_demo_bing(client: AsyncClient) -> None:
     # Bing のインデックスは、クロールの数字の期間の最後の日のインデックス数
     assert site["index"]["indexed"] == site["crawl"][-1]["indexed"]
     assert (site["index"]["pages_shown"], site["index"]["daily"]) == (None, None)
+
+
+async def test_demo_shift(client: AsyncClient) -> None:
+    # ‹ で動かすと、期間の長さずつ前に（2026-12-03 利用者の決定）。先へは動かせない
+    now = (await client.get("/api/demo/seo?period=last_7_days&compare=none")).json()["period"]
+    moved = (await client.get("/api/demo/seo?period=last_7_days&compare=none&shift=-1")).json()["period"]
+    assert date.fromisoformat(moved["end"]) == date.fromisoformat(now["start"]) - timedelta(days=1)
+    assert (await client.get("/api/demo/seo?period=last_7_days&shift=1")).status_code == 422
+    assert (await client.get(f"/api/demo/seo?period=last_7_days&shift={-MAX_SHIFT - 1}")).status_code == 422
+    # データのある3年より前は断る
+    response = await client.get(f"/api/demo/seo?period=last_28_days&shift={-MAX_SHIFT}")
+    assert response.status_code == 400 and response.json()["code"] == "invalid_period"
 
 
 async def test_demo_rejects_bad_period(client: AsyncClient) -> None:

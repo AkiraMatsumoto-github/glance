@@ -207,9 +207,11 @@ glance/
 | `engine` | `google` / `bing` | `google` |
 | `period` | `last_7_days` / `last_28_days` / `this_month` / `last_month` / `custom` | `last_28_days` |
 | `compare` | `previous_period` / `previous_year` / `none` | `previous_period` |
+| `shift` | 固定バーの ‹ › で動かした数（いまの期間から何回前か。`0` 以下で、`-MAX_SHIFT` まで。外れたら 422） | `0` |
 | `start`・`end` | `custom` のときの期間（`2026-11-01` の形）。終わりは、データがある最終日までに縮める | なし |
 
-- 期間がおかしいとき（`custom` で始まり・終わりがない、始まりが終わりより後、始まりがデータのある最終日より後）は 400（`invalid_period`。`message` は画面にそのまま出せる文）。
+- `shift`（2026-12-03 利用者の決定）: 期間を、その長さずつ前に動かす。今月・先月は1ヶ月ずつ（その月の全体）、ほかは期間の日数ずつ（`glance/periods.py` の `shift_range`）。比べる期間は、動かした期間から決める。画面は、指定の期間では `shift` を使わず、始まりと終わりの日付をずらす。
+- 期間がおかしいとき（`custom` で始まり・終わりがない、始まりが終わりより後、始まりがデータのある最終日より後、始まり（`shift` で動かした期間も）がデータのある最終日の3年より前）は 400（`invalid_period`。`message` は画面にそのまま出せる文）。
 - データがある最終日（`data_until`）: デモでは GSC は今日の3日前、Bing は前日（本物は取得ログから出す）。
 
 応答の形（数字は例。配列は途中を省いた）:
@@ -344,7 +346,7 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 
 `glance/access/`（型は `schemas.py`、期間は `periods.py`、応答の組み立ては `build.py`（本物とデモで共通）、本物の数は `service.py`、ダミーの数は `demo.py`、API は `routes.py`）。画面は [screen_design.md](screen_design.md) §9、取り元の項目と取り込みは [data_sources.md](data_sources.md) §8、表は [database_design.md](database_design.md) §10。本物とデモは同じ形で返す（下は本物のパス。デモは `/api/demo/access…`）。
 
-- 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）。
+- 引数はどれも `period`（`last_24_hours`・`last_7_days`・`last_30_days`）と `compare`（`previous_period`・`none`）と `shift`（§6.3 と同じ。固定バーの ‹ で動かした数）。`shift` で動かした期間は、期間の長さずつ前の、区切りの終わりまでそろった期間（今の時刻で切らない。2026-12-03 利用者の決定。`glance/access/periods.py`）。
 - **本物**はログインが要り、取り込んで貯めた数から作る（その場で Cloudflare は呼ばない）。出すのは、ログインした人の顧客のサイトのうち Cloudflare を紐づけたものだけ（ほかの顧客のサイト・紐づけていないサイトは 404）。24時間は1時間ごとの表、7日・30日は1日ごとの表から出す。`fetched_at` は、いちばん新しく取り込んだ時刻（まだなら `null`）。UA の行の印 `key` は UA の番号。ページ・UA×ページは上位だけを持つので、中身の「来たページ」「来た UA」とページの中身の `verified_bots` は、少なめに出ることがある。
 - **デモ**はログイン不要で、DB・Cloudflare・利用者のデータには触れない。
 - `GET /api/access`: `{"period": {"start", "end"}, "compare", "bucket": "hour" | "day", "fetched_at", "sites": [{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}]}`。`totals` は `{"requests", "verified_bots", "status_4xx", "status_5xx", "blocked", "challenged"}`、`series` は区切り（`time`）ごとの同じ形。比べる期間は、期間の長さ（24時間・7日・30日）だけ前にずらし、何番目の区切りかでそろえる。時刻は日本時間。
@@ -363,14 +365,14 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
 - **本物**はログインが要り、取り込んだ表から作る（その場で GA4 は呼ばない）。サイトは、GA4 を紐づけた自分の顧客のサイト（サイトの並び順）。`data_until` は取り込んだ最終日（今日は途中なので昨日まで。まだ何も無ければ `null`）。期間は、これに関わらず昨日までで決める（下の `period`）。言語のフィルターは、期間に出てくる言語から `language_matches` で選んで絞る。数のもとの表: カード・推移（日ごと）・ランディングページは全体の表、ユーザーはユーザー数の表、推移（1時間ごと）は1時間ごとの表、チャネル・デバイス・新規/リピーター・国はオーディエンスの表、参照元/メディアは UTM×デバイスの表、閲覧ページはページの表、イベントはイベントの表。流入の行を押したときの合計は、ランディングページの行を足して出す（同じ表・同じ条件）。ページのタイトルは、ページの表で最後に出た日のタイトル（ランディングページは末尾の「/」が無いことがあるので、「/」つきのパスでも探す）。タイトルは、多い順に絞った表に出す行（100件まで）だけで引く（2026-12-01 のレビューの対応。初めは期間に出た全部のパスで引いていて、長い期間・全サイトでは重く、パスが3万を超えると引けなかった）。
 - **比べられないサイト**（本物だけ。2026-12-01 のレビューの対応）: 比べる期間の初日より前から取り込んだ数字があるサイトだけを比べる。GA4 は初めに3ヶ月前の月初からしか取らないので、前年などと比べると、しばらくは比べる期間に数字が無い（初めは 0 と比べて、全部の行が「新しい」になっていた）。比べられないサイトは、`compare_totals`・`compare_series`・流入の表の `compare`・表の `compare_value` を `null` にする。流入の行を押したときの `compare_totals` と「(その他)」の `compare_value` は、足したサイトの1つでも比べられなければ `null`。画面は、選んだサイトの1つでも比べられなければ、合計の「前と比べて」と合計の比べる線を出さない。
 
-- 引数はどれも `period`・`compare`・`start`・`end`（§6.3 と同じ。`glance/periods.py`）と、`language`・`exclude_no_landing`。
+- 引数はどれも `period`・`compare`・`shift`・`start`・`end`（§6.3 と同じ。`glance/periods.py`）と、`language`・`exclude_no_landing`。`today`・`yesterday` も `shift` で1日ずつ動かせる。
   - `period` は、SEO と同じ選び方に `today`（今日。途中の数）と `yesterday`（昨日の丸1日。2026-12-03 利用者の依頼）を足したもの。`today` のほかは、取り込みが遅れていても昨日までで決める（`custom` の終わりも昨日までに縮める。まだ取り込んでいない日は 0。2026-12-03 利用者の決定。取り込んだ最終日までで決めていたときは、取り込みが2日以上遅れると、`last_7_days` を前の期間と `bucket=hour` で比べられず 400 になった）。既定は `last_7_days`（前日までの7日。過去28日も前日まで。2026-12-01 利用者の決定）。`today` の比べる期間は、前の期間なら昨日、前年なら前年の同じ日（今日は途中なので、少なめに出る）。`yesterday` は、前の期間なら一昨日、前年なら前年の同じ日。
   - `language`（言語のフィルター。既定 `japanese`）: `all`（すべて）・`japanese`（日本語）・`not_japanese`（日本語以外）か、GA4 の言語の名前（`English` など。その言語だけ）。カード・推移・チャネル・内訳・表の全部に効く（`build.py` の `language_matches`）。
   - `exclude_no_landing`（既定 `true`）: ランディングページが `(not set)` のセッション（ページを見ていない）を除く。
-- `GET /api/demo/ga4?bucket=day|hour`: `{"period", "compare", "bucket", "data_until", "fetched_at", "hourly_from", "languages", "sites", "channels", "source_medium", "shares"}`。
-  - `data_until` は丸1日の数字がある最終日（昨日まで）。`fetched_at` は今日の数字を取り込んだ時刻（全体の表を今日まで取れた、いちばん新しい取り込みの始まり。まだ今日の分が無ければ `null`。デモは今）。画面は、今日を選んだときにこの時刻を出す。
+- `GET /api/demo/ga4?bucket=day|hour`: `{"period", "compare", "bucket", "data_until", "hourly_from", "languages", "sites", "channels", "source_medium", "shares"}`。
+  - `data_until` は丸1日の数字がある最終日（昨日まで）。今日の数字を取り込んだ時刻（`fetched_at`）は返さない（画面に出さなくなったため。2026-12-03 利用者の決定）。
   - `sites[]`: `{"site_id", "name", "totals", "compare_totals", "series", "compare_series"}`。`totals`（カード）は `{"page_views", "sessions", "engagement_seconds", "users"}`（ユーザーは延べ。`engagement_seconds` はエンゲージメント時間の合計（秒）。PV/セッション・滞在時間は画面で割って出す）、`series`（推移）は区切り（`time`。日本時間）ごとの、ユーザーを除いた同じ形。比べる期間は、何番目の区切りかでそろえる。
-  - `bucket=hour` は、期間も比べる期間も `hourly_from`（1時間ごとの数字がある最初の日。今日の14日前。1時間ごとの表は昨日までの14日と今日だけ持つ）から後のときだけ。外れたら 400（`invalid_period`）。
+  - `bucket=hour` は、期間も比べる期間も `hourly_from`（1時間ごとの数字がある最初の日。今日の14日前。1時間ごとの表は昨日までの14日と今日だけ持つ）から後のときだけ。外れたら日ごとで返す（応答の `bucket` が `day`。`build.bucket_for`。2026-12-03 利用者の決定。初めは 400 にしていて、取り込みが遅れたときの初めの画面がエラーになった。‹ で前に動かしたときも外れる）。
   - 区切りは、今までに始まったものだけ（今日のまだ来ていない時間・日は入れない。`build.bucket_starts`）。
   - `languages`: 言語のフィルターで1つ選べる言語（期間のセッションの多い順）。
   - `channels[]`・`source_medium[]`（流入の表）: `{"key", "sites"}`。`key` はチャネル・参照元/メディア（GA4 の値のまま）。`sites[]` は `{"site_id", "page_views", "sessions", "engagement_seconds", "compare"}`（推移の区切りと同じ形。`compare` は比べる期間のそのサイトの同じ形の数で、比べない・比べられないときは `null`）。`sites` は全サイト（サイトの並び順。来ていなければ 0）。合計と「前と比べて」は返さず、画面が選んだサイトの数を足して出す（2026-11-30 利用者の依頼。初めは全サイトの `totals`・`compare_totals` を返していた）。行は、サイトごとのセッションの多い順に100件までを合わせたもので（どのサイトだけを選んでも、そのサイトの上位が欠けない）、全サイトのセッションの多い順に並べる。

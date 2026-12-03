@@ -65,15 +65,20 @@ async def test_demo_filters_reduce_numbers(client: AsyncClient) -> None:
 async def test_demo_hourly_only_within_hourly_days(client: AsyncClient) -> None:
     week = (await client.get("/api/demo/ga4?bucket=hour&period=last_7_days")).json()
     site = week["sites"][0]
-    assert len(site["series"]) == len(site["compare_series"]) == 7 * 24
+    assert week["bucket"] == "hour" and len(site["series"]) == len(site["compare_series"]) == 7 * 24
     assert week["period"]["start"] >= week["hourly_from"]
-    # 過去28日を前の期間と比べると、比べる期間の1時間ごとの数字が無い
-    response = await client.get("/api/demo/ga4?bucket=hour&period=last_28_days")
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid_period"
-    # 比べなくても、28日は14日に収まらない
-    assert (await client.get("/api/demo/ga4?bucket=hour&period=last_28_days&compare=none")).status_code == 400
-    assert (await client.get("/api/demo/ga4?bucket=hour&period=last_7_days&compare=previous_year")).status_code == 400
+    # 1時間ごとの数字が無い期間は、日ごとで返す（2026-12-03 利用者の決定。初めは 400 だった）。過去28日を前の期間と比べる、
+    # 比べなくても28日は14日に収まらない、前年と比べる、‹ で前の7日に動かす（比べる期間が14日より前）
+    for query in (
+        "period=last_28_days",
+        "period=last_28_days&compare=none",
+        "period=last_7_days&compare=previous_year",
+        "period=last_7_days&shift=-1",
+    ):
+        response = await client.get(f"/api/demo/ga4?bucket=hour&{query}")
+        assert response.status_code == 200, query
+        body = response.json()
+        assert body["bucket"] == "day" and len(body["sites"][0]["series"]) in (7, 28), query
 
 
 async def test_demo_today_and_default(client: AsyncClient) -> None:
@@ -88,7 +93,7 @@ async def test_demo_today_and_default(client: AsyncClient) -> None:
     hours_after = datetime.now(JST).hour
     assert body["period"] == {"start": today.isoformat(), "end": today.isoformat()}
     assert body["compare"] == {"start": yesterday, "end": yesterday}
-    assert body["data_until"] == yesterday and body["fetched_at"] is not None
+    assert body["data_until"] == yesterday
     site = body["sites"][0]
     assert len(site["series"]) in (hours_before + 1, hours_after + 1) and len(site["compare_series"]) == 24
     # 今日は途中なので、丸1日の昨日より少ない（今までの時間の分だけ）
@@ -174,46 +179,60 @@ def test_language_matches() -> None:
 NOW = datetime(2026, 11, 30, 14, 30, tzinfo=JST)  # UNTIL の次の日の昼すぎ
 
 
-def test_check_bucket() -> None:
+def test_bucket_for() -> None:
     def periods(current: Range, before: Range | None) -> Periods:
         return Periods(NOW, UNTIL, current, before)
 
     week = Range(date(2026, 11, 23), UNTIL)
     before = Range(date(2026, 11, 16), date(2026, 11, 22))
-    build.check_bucket("hour", periods(week, before))
-    build.check_bucket("day", periods(Range(date(2025, 1, 1), UNTIL), None))
-    # 1時間ごとの数字は、昨日までの14日分と今日
-    build.check_bucket("hour", periods(Range(date(2026, 11, 16), NOW.date()), None))
-    with pytest.raises(PeriodError):
-        build.check_bucket("hour", periods(Range(date(2026, 11, 15), UNTIL), None))
-    with pytest.raises(PeriodError):
-        build.check_bucket("hour", periods(week, Range(date(2025, 11, 23), date(2025, 11, 29))))
+    assert build.bucket_for("hour", periods(week, before)) == "hour"
+    assert build.bucket_for("day", periods(week, before)) == "day"
+    # 1時間ごとの数字は、昨日までの14日分と今日。外れたら（比べる期間が外れても）日ごと
+    assert build.bucket_for("hour", periods(Range(date(2026, 11, 16), NOW.date()), None)) == "hour"
+    assert build.bucket_for("hour", periods(Range(date(2026, 11, 15), UNTIL), None)) == "day"
+    assert build.bucket_for("hour", periods(week, Range(date(2025, 11, 23), date(2025, 11, 29)))) == "day"
 
 
 def test_periods() -> None:
     today = NOW.date()
     # 今日の数字は途中なので、data_until は昨日まで。過去7日は前日までの7日（2026-12-01 利用者の決定）
-    p = build.periods("last_7_days", "previous_period", NOW, today, None, None)
+    p = build.periods("last_7_days", "previous_period", 0, NOW, today, None, None)
     assert (p.data_until, p.current.end, p.before) == (UNTIL, UNTIL, Range(date(2026, 11, 16), date(2026, 11, 22)))
     assert p.ranges == [p.current, p.before]
     # まだ何も無ければ None（期間は昨日で決める）
-    empty = build.periods("last_7_days", "none", NOW, None, None, None)
+    empty = build.periods("last_7_days", "none", 0, NOW, None, None, None)
     assert (empty.data_until, empty.current.end, empty.before, empty.ranges) == (None, UNTIL, None, [empty.current])
     # 取り込みが遅れていても、期間は昨日までで決める。過去7日を前の期間と1時間ごとで比べられる（2026-12-03 の不具合。
     # 取り込んだ最終日までで決めていて、比べる期間が1時間ごとの数字のある日をはみ出し、初めの画面がエラーになった）
-    stale = build.periods("last_7_days", "previous_period", NOW, date(2026, 11, 27), None, None)
+    stale = build.periods("last_7_days", "previous_period", 0, NOW, date(2026, 11, 27), None, None)
     assert (stale.data_until, stale.current, stale.before) == (date(2026, 11, 27), p.current, p.before)
-    build.check_bucket("hour", stale)
-    assert build.periods("last_month", "none", NOW, date(2026, 10, 31), None, None).current == Range(date(2026, 10, 1), date(2026, 10, 31))
+    assert build.bucket_for("hour", stale) == "hour"
+    assert build.periods("last_month", "none", 0, NOW, date(2026, 10, 31), None, None).current == Range(date(2026, 10, 1), date(2026, 10, 31))
     # 今日は、今日（途中）の1日。前の期間は昨日、前年は前年の同じ日
-    assert build.periods("today", "previous_period", NOW, today, None, None).ranges == [Range(today, today), Range(UNTIL, UNTIL)]
-    assert build.periods("today", "previous_year", NOW, today, None, None).before == Range(date(2025, 11, 30), date(2025, 11, 30))
+    assert build.periods("today", "previous_period", 0, NOW, today, None, None).ranges == [Range(today, today), Range(UNTIL, UNTIL)]
+    assert build.periods("today", "previous_year", 0, NOW, today, None, None).before == Range(date(2025, 11, 30), date(2025, 11, 30))
     # 昨日は、昨日の1日。前の期間は一昨日、前年は前年の同じ日。取り込みが遅れていても昨日
     yesterday = Range(UNTIL, UNTIL)
     two_days_ago = Range(date(2026, 11, 28), date(2026, 11, 28))
-    assert build.periods("yesterday", "previous_period", NOW, today, None, None).ranges == [yesterday, two_days_ago]
-    assert build.periods("yesterday", "previous_year", NOW, today, None, None).before == Range(date(2025, 11, 29), date(2025, 11, 29))
-    assert build.periods("yesterday", "none", NOW, date(2026, 11, 20), None, None).current == yesterday
+    assert build.periods("yesterday", "previous_period", 0, NOW, today, None, None).ranges == [yesterday, two_days_ago]
+    assert build.periods("yesterday", "previous_year", 0, NOW, today, None, None).before == Range(date(2025, 11, 29), date(2025, 11, 29))
+    assert build.periods("yesterday", "none", 0, NOW, date(2026, 11, 20), None, None).current == yesterday
+
+
+def test_periods_shift() -> None:
+    # ‹ で動かすと、期間の長さずつ前に（今月・先月は1ヶ月ずつ、その月の全体。2026-12-03 利用者の決定）。比べる期間も一緒に動く
+    today = NOW.date()
+    week = build.periods("last_7_days", "previous_period", -1, NOW, today, None, None)
+    assert week.ranges == [Range(date(2026, 11, 16), date(2026, 11, 22)), Range(date(2026, 11, 9), date(2026, 11, 15))]
+    month = build.periods("this_month", "previous_period", -1, NOW, today, None, None)
+    assert month.ranges == [Range(date(2026, 10, 1), date(2026, 10, 31)), Range(date(2026, 9, 1), date(2026, 9, 30))]
+    assert build.periods("last_month", "none", -2, NOW, today, None, None).current == Range(date(2026, 8, 1), date(2026, 8, 31))
+    assert build.periods("today", "none", -1, NOW, today, None, None).current == Range(UNTIL, UNTIL)
+    custom = build.periods("custom", "none", -1, NOW, today, date(2026, 11, 1), date(2026, 11, 10))
+    assert custom.current == Range(date(2026, 10, 22), date(2026, 10, 31))
+    # データのある3年より前には動かせない
+    with pytest.raises(PeriodError, match="より前は指定できません"):
+        build.periods("last_month", "none", -40, NOW, today, None, None)
 
 
 def test_bucket_starts_stop_at_now() -> None:
@@ -355,7 +374,7 @@ async def test_real_today(app: FastAPI, logged_in: AsyncClient, database_url: st
     today = datetime.now(JST).date()
     body = (await logged_in.get("/api/ga4?period=today&language=all&exclude_no_landing=false")).json()
     assert body["period"] == {"start": today.isoformat(), "end": today.isoformat()}
-    assert body["data_until"] == (today - timedelta(days=1)).isoformat() and body["fetched_at"] is not None
+    assert body["data_until"] == (today - timedelta(days=1)).isoformat()
     [(sessions,)] = db_query(
         database_url, "SELECT sum(sessions) FROM ga4_totals WHERE site_id = %s AND date = %s", (first["id"], today)
     )

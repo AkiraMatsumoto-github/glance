@@ -12,8 +12,8 @@ import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { LabeledSelect, PageBar, PageBody } from "@/components/page-bar";
+import { usePeriodFilter } from "@/components/period-bar";
 import { useSiteSelection } from "@/components/site-selection";
-import { useStored } from "@/lib/stored";
 import { useSync } from "@/lib/sync";
 import type { Access, AccessCrawlers, AccessSiteDetail } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -28,15 +28,14 @@ const lastCrawlers = new Map<string, AccessCrawlers>();
 // 開いたとき・条件を変えたとき・「更新」を押したとき・取り込みが終わったときに取る。「更新」は取り込みも頼む。
 // 条件（期間・比べる）はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（lib/stored.ts）
 export function AccessView({ endpoint }: { endpoint: string }) {
-  // 保存した条件。読み込み直した直後（まだ読めていない間）は null で、数字を取らない
-  const [stored, setStored] = useStored(`filter:${endpoint}`, readAccessFilter);
-  const filter = stored ?? DEFAULT_ACCESS_FILTER;
+  // 画面の条件。読み込み直した直後（保存した条件をまだ読めていない間）は ready が false で、数字を取らない
+  const { filter, ready, change } = usePeriodFilter(`filter:${endpoint}`, readAccessFilter, DEFAULT_ACCESS_FILTER);
   // Cloudflare の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["cloudflare"]);
   const refresh = sync.refresh;
   const query = accessQuery(filter);
   // 条件を読めるまでは取らない（null）
-  const when = (url: string | null) => (stored && url);
+  const when = (url: string | null) => (ready ? url : null);
   const overview = useCachedData<Access>(when(`${endpoint}?${query}`), lastResults, refresh);
   const data = overview.data;
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
@@ -61,7 +60,7 @@ export function AccessView({ endpoint }: { endpoint: string }) {
       <PageBar>
         <AccessBar
           filter={filter}
-          onChange={(next) => setStored({ ...filter, ...next })}
+          onChange={change}
           data={data}
           loading={loading}
           syncing={sync.running}

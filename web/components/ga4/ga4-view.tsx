@@ -13,18 +13,18 @@ import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
+import { usePeriodFilter } from "@/components/period-bar";
 import { useSiteSelection } from "@/components/site-selection";
-import { useStored } from "@/lib/stored";
 import { useSync } from "@/lib/sync";
 import type { Bucket, Ga4, Ga4PeriodName, Ga4Rows } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
-// 推移の区切りの初め。今日・昨日・過去7日は1時間ごと、ほかは日ごと（2026-12-01 利用者の決定。昨日は 2026-12-03 に足した）。
-// 前年と比べるときは、比べる期間の1時間ごとの数字が無い（1時間ごとの表は昨日までの14日と今日だけ）ので日ごと
+// 推移の区切りの初め。今日・昨日・7日間は1時間ごと、ほかは日ごと（2026-12-01 利用者の決定。昨日は 2026-12-03 に足した）。
+// 1時間ごとの数字が無い期間（前年と比べる・‹ で前に動かしたなど。1時間ごとの表は昨日までの14日と今日だけ）は、API が日ごとで返す
 const HOURLY_PERIODS: Ga4PeriodName[] = ["today", "yesterday", "last_7_days"];
 
 function defaultBucket(filter: Ga4Filter): Bucket {
-  return HOURLY_PERIODS.includes(filter.period) && filter.compare !== "previous_year" ? "hour" : "day";
+  return HOURLY_PERIODS.includes(filter.period) ? "hour" : "day";
 }
 
 // 最後に取った結果（URL ごと）。ほかの画面から戻ったときや条件を変えたときに、取り終えるまでの間これを出す
@@ -38,16 +38,15 @@ const lastRows = new Map<string, Ga4Rows>();
 // 条件（期間・比べる・言語・ランディングページなしを除く）はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く
 // （lib/stored.ts。本物とデモで別々に持つ）
 export function Ga4View({ endpoint }: { endpoint: string }) {
-  // 保存した条件。読み込み直した直後（まだ読めていない間）は null で、数字を取らない
-  const [stored, setStored] = useStored(`filter:${endpoint}`, readGa4Filter);
-  const filter = stored ?? DEFAULT_GA4_FILTER;
+  // 画面の条件。読み込み直した直後（保存した条件をまだ読めていない間）は ready が false で、数字を取らない
+  const { filter, ready, change } = usePeriodFilter(`filter:${endpoint}`, readGa4Filter, DEFAULT_GA4_FILTER);
   // 推移の区切り。null は期間に合わせた初めの区切り（保存しない）
   const [chosenBucket, setChosenBucket] = useState<Bucket | null>(null);
   const bucket = chosenBucket ?? defaultBucket(filter);
   // GA4 の取り込みだけを見る。「更新」を押したとき・取り込みが終わったときに取り直す
   const sync = useSync(["ga4"]);
   const refresh = sync.refresh;
-  const params = stored && ga4Params(filter);
+  const params = ready ? ga4Params(filter) : null;
   // 全サイトの様子と流入の中身は、推移の区切りも条件に入れる
   const withBucket = params && `${params}&bucket=${bucket}`;
   const { data, error, loading } = useCachedData<Ga4>(withBucket && `${endpoint}?${withBucket}`, lastResults, refresh);
@@ -65,7 +64,7 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
         <Ga4Bar
           filter={filter}
           onChange={(next) => {
-            setStored({ ...filter, ...next });
+            change(next);
             // 期間・比べるを変えたら、推移の区切りをその初めに戻す（区切りを選び直したあとも、期間を変えれば戻る）
             if (next.period !== undefined || next.compare !== undefined) setChosenBucket(null);
           }}
@@ -107,7 +106,7 @@ export function Ga4View({ endpoint }: { endpoint: string }) {
               showTotal={showTotal}
               onToggleTotal={setShowTotal}
             />
-            <Ga4Trend data={data} sites={selected} colors={colors} showTotal={showTotal} bucket={bucket} onBucket={setChosenBucket} />
+            <Ga4Trend data={data} sites={selected} colors={colors} showTotal={showTotal} onBucket={setChosenBucket} />
             <FlowTable
               title="チャネル"
               rows={data.channels}

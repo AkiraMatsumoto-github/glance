@@ -3,6 +3,7 @@
 - 直近24時間は1時間ごと（24区切り。最後は今の時で、途中まで）
 - 7日・30日は1日ごと（日本時間の1日。最後は今日で、途中まで）
 - 比べる期間は、同じ長さだけ前にずらす（何番目の区切りかでそろえる）
+- 固定バーの ‹ で、期間の長さずつ前に動かせる（shift。動かした期間は、区切りの終わりまでそろった期間。2026-12-03 利用者の決定）
 """
 
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ class Window:
     bucket: Bucket
     buckets: list[datetime]  # 区切りの始まり（日本時間）
     start: datetime
-    end: datetime  # 今（比べる期間は、同じ長さだけ前）
+    end: datetime  # この時刻の直前まで。今（比べる期間は、同じ長さだけ前）。‹ で動かした期間は、最後の区切りの終わり
 
     @property
     def step(self) -> timedelta:
@@ -39,7 +40,8 @@ class Window:
         return AccessSpan(start=self.start, end=self.end)
 
 
-def window(period: AccessPeriod, now: datetime) -> Window:
+def _latest(period: AccessPeriod, now: datetime) -> Window:
+    """今で終わる期間。"""
     now = now.astimezone(JST)
     if period in PERIOD_DAYS:
         days = PERIOD_DAYS[period]
@@ -51,13 +53,23 @@ def window(period: AccessPeriod, now: datetime) -> Window:
     return Window("hour", buckets, buckets[0], now)
 
 
-def previous(w: Window) -> Window:
-    """比べる期間（同じ長さだけ前）。"""
-    shift = len(w.buckets) * w.step
-    return Window(w.bucket, [b - shift for b in w.buckets], w.start - shift, w.end - shift)
+def _back(w: Window, times: int) -> Window:
+    """期間の長さの times 倍だけ前にずらす。"""
+    length = times * len(w.buckets) * w.step
+    return Window(w.bucket, [b - length for b in w.buckets], w.start - length, w.end - length)
 
 
-def windows(period: AccessPeriod, compare: AccessCompare, now: datetime) -> tuple[Window, Window | None]:
-    """期間と、比べる期間（比べないときは None）。"""
-    w = window(period, now)
-    return w, previous(w) if compare == "previous_period" else None
+def window(period: AccessPeriod, shift: int, now: datetime) -> Window:
+    """期間。shift は、今で終わる期間から何回前か（‹ で動かした数。0 は今で終わる期間）。動かした期間は、最後の区切りの
+    終わりまで（今の時刻で切らない）。"""
+    w = _latest(period, now)
+    if shift == 0:
+        return w
+    moved = _back(w, -shift)
+    return Window(moved.bucket, moved.buckets, moved.start, moved.start + len(moved.buckets) * moved.step)
+
+
+def windows(period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime) -> tuple[Window, Window | None]:
+    """期間と、比べる期間（同じ長さだけ前。比べないときは None）。"""
+    w = window(period, shift, now)
+    return w, _back(w, 1) if compare == "previous_period" else None

@@ -8,14 +8,15 @@ import {
   dateParams,
   readDateFilter,
 } from "@/components/date-period-bar";
-import { LabeledSelect } from "@/components/page-bar";
+import { FilterSelect } from "@/components/period-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { languageOptions } from "@/lib/ga4-metrics";
 import { storedFlag, storedText } from "@/lib/stored";
 import type { Ga4, Ga4Language, Ga4PeriodName } from "@/lib/types";
 
 // GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。期間・比べる・「更新」は SEO と共通の DatePeriodBar。
-// 言語と「ランディングページなしを除く」は画面全体（カード・推移・チャネル・内訳・表）に効く
+// 言語と「ランディングページなしを除く」は、フィルターの中に比べる期間と並べる（2026-12-03 利用者の決定）。
+// 画面全体（カード・推移・チャネル・内訳・表）に効く
 
 export type Ga4Filter = DateFilter<Ga4PeriodName> & { language: Ga4Language; excludeNoLanding: boolean };
 
@@ -27,7 +28,7 @@ const GA4_PERIODS: { value: Ga4PeriodName; label: string }[] = [
   ...DATE_PERIODS,
 ];
 
-// 期間の初めは過去7日（前日までの7日）、言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い）
+// 期間の初めは7日間（前日までの7日）、言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い）
 // （2026-11-30・12-01 利用者の決定）
 export const DEFAULT_GA4_FILTER: Ga4Filter = {
   ...DEFAULT_DATE_FILTER,
@@ -81,9 +82,9 @@ export function Ga4Bar({
       loading={loading}
       syncing={syncing}
       onReload={onReload}
-      trailing={
+      filters={
         <>
-          <LabeledSelect label="言語" value={filter.language} options={options} onChange={(language) => onChange({ language })} />
+          <FilterSelect label="言語" value={filter.language} options={options} onChange={(language) => onChange({ language })} />
           <label
             className="flex cursor-pointer items-center gap-2 text-ink-2"
             title="ページを見ていないセッション（ランディングページが (not set)）を数えない"

@@ -11,6 +11,7 @@ DB・Cloudflare・利用者のデータには触れない。IP は取らない�
 - どのサイトも、GPTBot は自分で作ったルールでブロックしている（本物のページに 403）
 """
 
+import math
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -173,9 +174,8 @@ ACTORS = [
 
 
 def _hours(w: Window) -> list[datetime]:
-    """期間の1時間ごとの始まり（最後は今の時。途中まで）。"""
-    last = w.end.replace(minute=0, second=0, microsecond=0)
-    return [w.start + i * HOUR for i in range(int((last - w.start) / HOUR) + 1)]
+    """期間の1時間ごとの始まり（終わりの時刻より前に始まるもの。今で終わる期間は、最後が今の時で、途中まで）。"""
+    return [w.start + i * HOUR for i in range(math.ceil((w.end - w.start) / HOUR))]
 
 
 @lru_cache(maxsize=20_000)
@@ -254,8 +254,8 @@ def _series(site: DemoSite, w: Window, now: datetime) -> list[AccessPoint]:
     return list(points.values())
 
 
-def demo_access(period: AccessPeriod, compare: AccessCompare, now: datetime) -> Access:
-    w, before = windows(period, compare, now)
+def demo_access(period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime) -> Access:
+    w, before = windows(period, compare, shift, now)
     return build.overview(
         w,
         before,
@@ -370,11 +370,13 @@ def _pages(site: DemoSite, w: Window, now: datetime) -> dict[str, PageInfo]:
     return pages
 
 
-def demo_access_site(site_id: int, period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessSiteDetail | None:
+def demo_access_site(
+    site_id: int, period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
+) -> AccessSiteDetail | None:
     site = SITE_BY_ID.get(site_id)
     if site is None:
         return None
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     pages = [
         PageRow(path=path, requests=info.requests, status_403=info.count(403), status_404=info.count(404))
         for path, info in _pages(site, w, now).items()
@@ -464,12 +466,12 @@ def _page_item(site: DemoSite, path: str, w: Window, before: Window | None, now:
 
 
 def demo_access_item(
-    site_id: int, kind: ItemKind, value: str, period: AccessPeriod, compare: AccessCompare, now: datetime
+    site_id: int, kind: ItemKind, value: str, period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
 ) -> AccessItem | None:
     site = SITE_BY_ID.get(site_id)
     if site is None:
         return None
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     if kind == "agent":
         agent = AGENT_BY_KEY.get(value)
         return _agent_item(site, agent, w, before, now) if agent else None
@@ -483,8 +485,8 @@ def _crawler_groups(sites: list[DemoSite], w: Window, now: datetime) -> dict[str
     return build.crawler_groups((a for s in sites for a in _agent_counts(s, w, now)), demo_matcher())
 
 
-def demo_access_crawlers(period: AccessPeriod, compare: AccessCompare, now: datetime) -> AccessCrawlers:
-    w, before = windows(period, compare, now)
+def demo_access_crawlers(period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime) -> AccessCrawlers:
+    w, before = windows(period, compare, shift, now)
     return build.crawlers(SITE_REFS, _crawler_groups(SITES, w, now), _crawler_groups(SITES, before, now) if before else None)
 
 
@@ -510,10 +512,10 @@ def _crawler_series(sites: list[DemoSite], w: Window, members: list[CrawlerMembe
 
 
 def demo_access_crawler(
-    key: str, site_ids: list[int], period: AccessPeriod, compare: AccessCompare, now: datetime
+    key: str, site_ids: list[int], period: AccessPeriod, compare: AccessCompare, shift: int, now: datetime
 ) -> CrawlerItem | None:
     """クローラーの行の中身。画面で選んだサイト（site_ids）だけで作る（本物と同じ。glance/access/service.py）。"""
-    w, before = windows(period, compare, now)
+    w, before = windows(period, compare, shift, now)
     sites = selected_sites(SITES, site_ids)
     if sites is None:
         return None

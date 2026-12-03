@@ -283,14 +283,17 @@ def _site_shares(site: DemoSite, r: Range, f: Conditions) -> SiteShares:
     return build.site_shares(site.site_id, _split(site, "device", sessions, DEVICES), _split(site, "visitor", sessions, VISITORS))
 
 
-def _periods(period: Ga4PeriodName, compare: CompareName, now: datetime, start: date | None, end: date | None) -> Periods:
+def _periods(
+    period: Ga4PeriodName, compare: CompareName, shift: int, now: datetime, start: date | None, end: date | None
+) -> Periods:
     """デモは、いつも昨日まで（と今日の今まで）数字がある。"""
-    return build.periods(period, compare, now, build.default_data_until(now.date()), start, end)
+    return build.periods(period, compare, shift, now, build.default_data_until(now.date()), start, end)
 
 
 def demo_ga4(
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
@@ -298,13 +301,12 @@ def demo_ga4(
     start: date | None,
     end: date | None,
 ) -> Ga4:
-    p = _periods(period, compare, now, start, end)
-    build.check_bucket(bucket, p)
+    p = _periods(period, compare, shift, now, start, end)
+    bucket = build.bucket_for(bucket, p)
     f = Conditions(language, exclude_no_landing, now)
     return build.overview(
         p,
         bucket,
-        now,  # デモは、いつも今取り込んだ形
         [name for name, _ in LANGUAGES],
         [_site(s, p.current, p.before, bucket, f) for s in SITES],
         _flow_rows(p.current, p.before, f, FLOW_SETS["channel"]),
@@ -394,6 +396,7 @@ def demo_ga4_rows(
     site_ids: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     language: str,
     exclude_no_landing: bool,
     now: datetime,
@@ -404,7 +407,7 @@ def demo_ga4_rows(
     sites = selected_sites(SITES, site_ids)
     if sites is None:
         return None
-    p = _periods(period, compare, now, start, end)
+    p = _periods(period, compare, shift, now, start, end)
     f = Conditions(language, exclude_no_landing, now)
     before = p.before
     then = {s.site_id: _counts(s, kind, before, f) for s in sites} if before else {}
@@ -423,6 +426,7 @@ def demo_ga4_flow(
     site_ids: list[int],
     period: Ga4PeriodName,
     compare: CompareName,
+    shift: int,
     bucket: Bucket,
     language: str,
     exclude_no_landing: bool,
@@ -432,8 +436,8 @@ def demo_ga4_flow(
 ) -> FlowItem | None:
     """チャネル・参照元/メディアの中身（サイトごとの推移と、そこから入ったランディングページ）。画面で選んだサイト（site_ids）
     だけで作る（表と同じサイトの数にするため）。期間に無い・無いサイトが入っていれば None。"""
-    p = _periods(period, compare, now, start, end)
-    build.check_bucket(bucket, p)
+    p = _periods(period, compare, shift, now, start, end)
+    bucket = build.bucket_for(bucket, p)
     sites = selected_sites(SITES, site_ids)
     if sites is None:
         return None

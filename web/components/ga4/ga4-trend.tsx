@@ -18,21 +18,20 @@ import { bucketFormat } from "@/lib/metrics";
 import type { Bucket, Ga4, Ga4Site } from "@/lib/types";
 
 // GA4 の画面の「推移」（docs/01_design/screen_design.md §10）。作りは共通の TrendSection。
-// [日ごと｜1時間ごと] と指標。1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（hourly_from）から後のときだけ選べる
+// [日ごと｜1時間ごと] と指標。1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（hourly_from）から後のときだけ選べる。
+// 区切りは、API が返した区切り（data.bucket）を出す（1時間ごとを頼んでも、出せない期間では日ごとで返る）
 
 export function Ga4Trend({
   data,
   sites,
   colors,
   showTotal,
-  bucket,
   onBucket,
 }: {
   data: Ga4;
   sites: Ga4Site[]; // 選んだサイト
   colors: Map<number, string>;
   showTotal: boolean;
-  bucket: Bucket;
   onBucket: (bucket: Bucket) => void;
 }) {
   const [metric, setMetric] = useState<Ga4Metric>("page_views");
@@ -54,12 +53,11 @@ export function Ga4Trend({
               {
                 value: "hour",
                 label: "1時間ごと",
-                // 選んでいる間は押せるままにする（期間を変えて選べなくなったときは、理由がお知らせに出る）
-                disabled: !hourly && bucket !== "hour",
+                disabled: !hourly,
                 title: hourly ? undefined : `1時間ごとは、比べる期間も含めて${formatDate(data.hourly_from)}から後のときだけ選べます`,
               },
             ]}
-            value={bucket}
+            value={data.bucket}
             onChange={onBucket}
           />
           <Segmented label="指標" options={GA4_METRICS} value={metric} onChange={setMetric} />

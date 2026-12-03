@@ -10,7 +10,7 @@ import { bucketFormat } from "@/lib/metrics";
 import type { Access, AccessSite } from "@/lib/types";
 
 // アクセスの画面の「リクエストの推移」（docs/01_design/screen_design.md §9）。作りは共通の TrendSection。
-// 直近24時間は1時間ごと、7日・30日は1日ごと
+// 24時間は1時間ごと、7日間・30日間は1日ごと
 
 const METRICS: AccessMetric[] = ["requests", "verified_bots", "others", "status_4xx", "status_5xx", "blocked", "challenged"];
 
@@ -26,7 +26,7 @@ export function AccessChart({
   showTotal: boolean;
 }) {
   const [metric, setMetric] = useState<AccessMetric>("requests");
-  // 直近24時間は時（14時）、7日・30日は日付（11/23）の目盛り
+  // 24時間は時（14時）、7日間・30日間は日付（11/23）の目盛り
   const { tick, slot, unit } = bucketFormat(data.bucket);
 
   return (

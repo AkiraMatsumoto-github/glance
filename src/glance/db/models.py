@@ -161,7 +161,7 @@ def _site_fk() -> Mapped[int]:
 
 
 class SyncRun(Base):
-    """取得ログ。サイト・ソース・表・対象期間・行数・成否。画面の「◯月◯日までのデータ」と、次に取る範囲に使う。"""
+    """取得ログ。サイト・ソース・表・対象期間・行数・成否。取り終えたかの判断（glance/sync/auto.py）と、次に取る範囲に使う。"""
 
     __tablename__ = "sync_runs"
 

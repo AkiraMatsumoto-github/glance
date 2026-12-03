@@ -2,28 +2,35 @@
 
 import type { ReactNode } from "react";
 
-import { BAR_GRID, CONTROL, LabeledSelect, RefreshArea } from "@/components/page-bar";
-import { countDays, formatDate, formatRange, formatTime } from "@/lib/format";
+import { CONTROL } from "@/components/page-bar";
+import { PeriodBar } from "@/components/period-bar";
+import { addDays, countDays, formatPeriod } from "@/lib/format";
 import { storedChoice, storedText } from "@/lib/stored";
 import type { CompareName, PeriodName, Span } from "@/lib/types";
 
-// 日付で数える画面（SEO・GA4）の固定バー（docs/01_design/screen_design.md §1・§7・§10）。期間・比べる・「更新」と、
-// 画面ごとの操作（SEO の Google/Bing は左端の leading、GA4 の言語などは期間の後ろの trailing）。
-// 期間の選択肢は画面ごとに渡す（GA4 だけ「今日」「昨日」がある）。
-// PC は「左の操作｜右の更新」の下に実際の期間。スマホは操作で1行を使い、「更新」は2行目の右に回す（バーを低く保つ）
+// 日付で数える画面（SEO・GA4）の固定バー（docs/01_design/screen_design.md §1・§7・§10）。形はアクセスの画面と共通の
+// PeriodBar。ここでは、期間の選択肢（画面ごとに渡す。GA4 だけ「今日」「昨日」がある）と、‹ › の間の日付、指定の期間の入力を決める。
+// ‹ › は、指定のほかは API の shift（何回前か）で動かし、指定は始まりと終わりの日付をその日数ずつずらす
 
 export type DateFilter<P extends string = PeriodName> = {
   period: P;
   compare: CompareName;
+  shift: number; // ‹ › で動かした数（いまの期間から何回前か。0 はいまの期間）
   start: string; // 指定の期間のときだけ使う
   end: string;
 };
 
-export const DEFAULT_DATE_FILTER: DateFilter = { period: "last_28_days", compare: "previous_period", start: "", end: "" };
+export const DEFAULT_DATE_FILTER: DateFilter = {
+  period: "last_28_days",
+  compare: "previous_period",
+  shift: 0,
+  start: "",
+  end: "",
+};
 
 // 期間の問い合わせ。指定の期間は、始まりと終わりがそろうまで取らない（null）
 export function dateParams(filter: DateFilter<string>): URLSearchParams | null {
-  const params = new URLSearchParams({ period: filter.period, compare: filter.compare });
+  const params = new URLSearchParams({ period: filter.period, compare: filter.compare, shift: String(filter.shift) });
   if (filter.period === "custom") {
     if (!filter.start || !filter.end) return null;
     params.set("start", filter.start);
@@ -32,10 +39,11 @@ export function dateParams(filter: DateFilter<string>): URLSearchParams | null {
   return params;
 }
 
-// 過去7日・過去28日は、データがある最終日（GA4 は前日）までの7日・28日（2026-12-01 利用者の決定。初めは「直近」と呼んでいた）
+// 7日間・28日間は、データがある最終日（GA4 は前日）までの7日・28日（2026-12-01 利用者の決定）。名前は、スマホで期間の選択の
+// 幅を詰めるため短くした（2026-12-03 利用者の決定。初めは「直近7日」、2026-12-01 から「過去7日」と呼んでいた）
 export const DATE_PERIODS: { value: PeriodName; label: string }[] = [
-  { value: "last_7_days", label: "過去7日" },
-  { value: "last_28_days", label: "過去28日" },
+  { value: "last_7_days", label: "7日間" },
+  { value: "last_28_days", label: "28日間" },
   { value: "this_month", label: "今月" },
   { value: "last_month", label: "先月" },
   { value: "custom", label: "指定" },
@@ -47,7 +55,8 @@ const COMPARES: { value: CompareName; label: string }[] = [
   { value: "none", label: "比べない" },
 ];
 
-// 保存した期間・比べる（lib/stored.ts）を読む。periods は画面の期間の選択肢、fallback は既定
+// 保存した期間・比べる（lib/stored.ts）を読む。periods は画面の期間の選択肢、fallback は既定。
+// ‹ › で動かした位置は保存しない（usePeriodFilter）
 export function readDateFilter<P extends string>(
   stored: Record<string, unknown>,
   periods: { value: P }[],
@@ -56,19 +65,13 @@ export function readDateFilter<P extends string>(
   return {
     period: storedChoice(stored.period, periods.map((p) => p.value), fallback.period),
     compare: storedChoice(stored.compare, COMPARES.map((c) => c.value), fallback.compare),
+    shift: 0,
     start: storedText(stored.start, fallback.start),
     end: storedText(stored.end, fallback.end),
   };
 }
 
-// いつのデータか。今日（途中）を含む期間は今日の数字を取り込んだ時刻、そうでなければいつまでのデータか
-type ShownData = { period: Span; compare: Span | null; data_until: string | null; fetched_at?: string | null };
-
-function dataLabel(data: ShownData | null): string | null {
-  if (!data?.data_until) return null;
-  if (data.period.end > data.data_until && data.fetched_at) return `${formatTime(data.fetched_at)} に取り込んだデータ`;
-  return `${formatDate(data.data_until)}までのデータ`;
-}
+type ShownData = { period: Span; data_until: string | null }; // いま出している数字の期間と、データがある最終日
 
 export function DatePeriodBar<P extends string>({
   filter,
@@ -79,32 +82,47 @@ export function DatePeriodBar<P extends string>({
   syncing = false,
   onReload,
   leading,
-  trailing,
+  filters,
 }: {
   filter: DateFilter<P>;
   periods: { value: P; label: string }[];
   onChange: (next: Partial<DateFilter<P>>) => void;
-  data: ShownData | null; // いま出している数字
+  data: ShownData | null;
   loading: boolean;
   syncing?: boolean; // 画面を開いたときの取り込みが動いているか（デモでは出さない）
   onReload: () => void;
   leading?: ReactNode;
-  trailing?: ReactNode;
+  filters?: ReactNode; // フィルターの中の、画面ごとの絞り込み（GA4 の言語など）
 }) {
+  const custom = filter.period === "custom";
+
   function choosePeriod(period: P) {
-    // 指定に切り替えたときは、いま出している期間を初めの値にする
-    onChange(period === "custom" && data ? { period, start: data.period.start, end: data.period.end } : { period });
+    // 期間を変えたら、‹ › で動かした位置は戻す。指定に切り替えたときは、いま出している期間を初めの値にする
+    onChange(period === "custom" && data ? { period, shift: 0, start: data.period.start, end: data.period.end } : { period, shift: 0 });
   }
 
-  const dataUntil = dataLabel(data);
+  // 指定の期間は、始まりと終わりの日付を、期間の日数ずつずらす
+  const filled = Boolean(filter.start && filter.end);
+  function moved(step: -1 | 1): { start: string; end: string } {
+    const days = countDays(filter.start, filter.end) * step;
+    return { start: addDays(filter.start, days), end: addDays(filter.end, days) };
+  }
+
+  function shift(step: -1 | 1) {
+    onChange(custom ? moved(step) : { shift: filter.shift + step });
+  }
+
+  // 指定の期間は、動かした先がデータのある最終日までに収まるときだけ、先へ動かせる
+  const canForward = custom ? filled && Boolean(data?.data_until && moved(1).end <= data.data_until) : filter.shift < 0;
 
   return (
-    <div className={BAR_GRID}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 [grid-area:controls] sm:gap-x-5">
-        {leading}
-        <LabeledSelect label="期間" value={filter.period} options={periods} onChange={choosePeriod} />
-        {filter.period === "custom" && (
-          <div className="flex items-center gap-2">
+    <PeriodBar
+      periods={periods}
+      period={filter.period}
+      onPeriod={choosePeriod}
+      range={
+        custom ? (
+          <div className="flex items-center gap-1">
             <input
               type="date"
               aria-label="期間の始まり"
@@ -123,20 +141,21 @@ export function DatePeriodBar<P extends string>({
               onChange={(e) => onChange({ end: e.target.value })}
             />
           </div>
-        )}
-        <LabeledSelect label="比べる" value={filter.compare} options={COMPARES} onChange={(compare) => onChange({ compare })} />
-        {trailing}
-      </div>
-      {/* いつまでのデータかは「更新」の隣に置く（リアルタイムの「◯ に取得」と同じ位置） */}
-      <RefreshArea syncing={syncing} info={dataUntil} loading={loading} onReload={onReload} />
-      {data && (
-        <p className="text-xs text-ink-3 [grid-area:range]">
-          {formatRange(data.period.start, data.period.end)}（{countDays(data.period.start, data.period.end)}日間）
-          {data.compare && `を ${formatRange(data.compare.start, data.compare.end)} と比べる`}
-          {/* スマホでは、いつまでのデータかをこの行に回す */}
-          {dataUntil && <span className="sm:hidden">（{dataUntil}）</span>}
-        </p>
-      )}
-    </div>
+        ) : (
+          data && formatPeriod(data.period.start, data.period.end)
+        )
+      }
+      canBack={!custom || filled}
+      canForward={canForward}
+      onShift={shift}
+      compares={COMPARES}
+      compare={filter.compare}
+      onCompare={(compare) => onChange({ compare })}
+      filters={filters}
+      leading={leading}
+      syncing={syncing}
+      loading={loading}
+      onReload={onReload}
+    />
   );
 }

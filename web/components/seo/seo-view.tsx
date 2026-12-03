@@ -4,13 +4,13 @@ import { ImportNotices } from "@/components/import-notices";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
+import { usePeriodFilter } from "@/components/period-bar";
 import { DailySection } from "@/components/seo/daily-section";
 import { IndexSection } from "@/components/seo/index-section";
 import { RankingTable } from "@/components/seo/ranking-table";
 import { DEFAULT_FILTER, SeoBar, readSeoFilter, seoUrl } from "@/components/seo/seo-bar";
 import { SeoCards } from "@/components/seo/seo-cards";
 import { useSiteSelection } from "@/components/site-selection";
-import { useStored } from "@/lib/stored";
 import { useSync } from "@/lib/sync";
 import type { Seo, SeoEngine } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
@@ -25,12 +25,11 @@ const ENGINE_LABELS: Record<SeoEngine, string> = { google: "Search Console", bin
 // 本物（/api/seo）とデモ（/api/demo/seo）で共通にし、取り元だけを変える（デモでは取り込まない）。
 // 条件（期間・比べる・Google/Bing）はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（lib/stored.ts）
 export function SeoView({ endpoint }: { endpoint: string }) {
-  // 保存した条件。読み込み直した直後（まだ読めていない間）は null で、数字を取らない
-  const [stored, setStored] = useStored(`filter:${endpoint}`, readSeoFilter);
-  const filter = stored ?? DEFAULT_FILTER;
+  // 画面の条件。読み込み直した直後（保存した条件をまだ読めていない間）は ready が false で、数字を取らない
+  const { filter, ready, change } = usePeriodFilter(`filter:${endpoint}`, readSeoFilter, DEFAULT_FILTER);
   // Search Console・Bing の取り込みだけを見る（Cloudflare の取り込みでは「取り込み中」を出さず、読み直さない）
   const sync = useSync(["gsc", "bing"]);
-  const { data, error, loading } = useCachedData<Seo>(stored && seoUrl(endpoint, filter), lastResults, sync.refresh);
+  const { data, error, loading } = useCachedData<Seo>(ready ? seoUrl(endpoint, filter) : null, lastResults, sync.refresh);
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
   const selected = (data?.sites ?? []).filter((s) => !unselected.has(s.site_id));
   const hasCompare = data?.compare != null;
@@ -41,7 +40,7 @@ export function SeoView({ endpoint }: { endpoint: string }) {
       <PageBar>
         <SeoBar
           filter={filter}
-          onChange={(next) => setStored({ ...filter, ...next })}
+          onChange={change}
           data={data}
           loading={loading}
           syncing={sync.running}

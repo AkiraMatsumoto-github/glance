@@ -27,9 +27,9 @@ from glance.ga4.schemas import (
     Share,
     SiteShares,
 )
-from glance.ga4_data import HOURLY_DAYS, NOT_SET, OTHER, hourly_first_day
+from glance.ga4_data import NOT_SET, OTHER, hourly_first_day
 from glance.jst import HOURS_PER_DAY, day_start
-from glance.periods import CompareName, PeriodError, Range, resolve_compare, resolve_period
+from glance.periods import CompareName, Range, resolve_compare, resolve_period, shift_range
 from glance.report import TOP, Bucket, Span
 
 JAPANESE = "Japanese"  # GA4 の言語（language）の、日本語の値
@@ -75,30 +75,40 @@ class Periods:
 
 
 def periods(
-    period: Ga4PeriodName, compare: CompareName, now: datetime, latest: date | None, start: date | None, end: date | None
+    period: Ga4PeriodName,
+    compare: CompareName,
+    shift: int,
+    now: datetime,
+    latest: date | None,
+    start: date | None,
+    end: date | None,
 ) -> Periods:
     """今日は、今日（途中）の1日。ほかの期間は、取り込みが遅れていても昨日までで決める（過去7日・過去28日は前日まで。
-    2026-12-01 利用者の決定。まだ取り込んでいない日は、取り込みが終わるまで 0 で出る）。
+    2026-12-01 利用者の決定。まだ取り込んでいない日は、取り込みが終わるまで 0 で出る）。shift は ‹ › で動かした数。
 
     初めは、取り込んだ数字がある最終日までで決めていた。取り込みが2日以上遅れると、過去7日の比べる期間が1時間ごとの数字の
     ある日（昨日までの HOURLY_DAYS 日と今日）をはみ出し、初めの画面（1時間ごと）がエラーになった（2026-12-03 利用者の決定）。
-    latest は、取り込んだ数字がある最終日（デモは default_data_until）。data_until（いつまでのデータか）だけに使う。"""
+    latest は、取り込んだ数字がある最終日（デモは default_data_until）。data_until（取り込み済みか・指定の期間の入力の上限）だけに使う。"""
     today = now.date()
     yesterday = default_data_until(today)
     if period == "today":
-        current = Range(today, today)
+        base = Range(today, today)
     elif period == "yesterday":
-        current = Range(yesterday, yesterday)
+        base = Range(yesterday, yesterday)
     else:
-        current = resolve_period(period, yesterday, start, end)
+        base = resolve_period(period, yesterday, start, end)
+    current = shift_range(period, base, shift, yesterday)
     until = None if latest is None else min(latest, yesterday)
     return Periods(now, until, current, resolve_compare(compare, period, current))
 
 
-def check_bucket(bucket: Bucket, p: Periods) -> None:
-    """1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（昨日までの HOURLY_DAYS 日と今日）の中のときだけ。"""
+def bucket_for(bucket: Bucket, p: Periods) -> Bucket:
+    """出す区切り。1時間ごとは、期間も比べる期間も、1時間ごとの数字がある日（昨日までの HOURLY_DAYS 日と今日）の中のときだけ。
+    外れたら日ごとで返す（‹ で前に動かしたときなど。応答の bucket で画面に伝える。2026-12-03 利用者の決定。
+    初めは 400 にしていて、取り込みが遅れたときの初めの画面がエラーになった）。"""
     if bucket == "hour" and any(r.start < hourly_first_day(p.today) for r in p.ranges):
-        raise PeriodError(f"1時間ごとは、比べる期間も含めて、昨日までの{HOURLY_DAYS}日と今日の中で選んでください")
+        return "day"
+    return bucket
 
 
 def bucket_starts(r: Range, bucket: Bucket, now: datetime) -> list[datetime]:
@@ -113,7 +123,6 @@ def bucket_starts(r: Range, bucket: Bucket, now: datetime) -> list[datetime]:
 def overview(
     p: Periods,
     bucket: Bucket,
-    fetched_at: datetime | None,
     languages: list[str],
     sites: list[Ga4Site],
     channels: list[FlowRow],
@@ -125,7 +134,6 @@ def overview(
         compare=Span.of(p.before) if p.before else None,
         bucket=bucket,
         data_until=p.data_until,
-        fetched_at=fetched_at,
         hourly_from=hourly_first_day(p.today),
         languages=languages,
         sites=sites,

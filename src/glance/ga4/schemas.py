@@ -89,8 +89,8 @@ class Ga4(BaseModel):
     compare: Span | None
     bucket: Bucket
     data_until: dt.date | None  # 丸1日の数字がある最終日（今日は途中なので昨日まで）。本物で、まだ何も取り込んでいなければ None
-    fetched_at: dt.datetime | None  # 今日の数字を取り込んだ時刻（今日の数字は、この時刻までの途中の数）。まだ今日の分が無ければ None
-    hourly_from: dt.date  # 1時間ごとの数字がある最初の日（昨日までの14日の初日。1時間ごとは、期間も比べる期間もこの日から後のときだけ）
+    hourly_from: dt.date  # 1時間ごとの数字がある最初の日（昨日までの14日の初日。1時間ごとは、期間も比べる期間もこの日から後のときだけ。
+    # 外れたら日ごとで返す）
     languages: list[str]  # 言語のフィルターで1つ選べる言語（期間のセッションの多い順）
     sites: list[Ga4Site]
     channels: list[FlowRow]  # 全サイトのセッションの多い順

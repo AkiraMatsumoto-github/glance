@@ -462,13 +462,13 @@ async def test_access_from_stored_numbers(app: FastAPI, logged_in: AsyncClient, 
     tenant = _tenant(database_url)
     async with app.state.sessionmaker() as db:
         # 全サイトの様子: 直近24時間は1時間ごと、7日・30日は1日ごと
-        day = await access_overview(db, tenant, "last_24_hours", "previous_period", NOW)
+        day = await access_overview(db, tenant, "last_24_hours", "previous_period", 0, NOW)
         assert (day.bucket, len(day.sites[0].series), len(day.sites[0].compare_series or [])) == ("hour", 24, 24)
         s = day.sites[0]
         assert s.totals.requests == sum(p.requests for p in s.series) > 0
         assert s.compare_totals and s.compare_totals.requests > 0
         assert day.fetched_at is not None
-        week = await access_overview(db, tenant, "last_7_days", "none", NOW)
+        week = await access_overview(db, tenant, "last_7_days", "none", 0, NOW)
         assert (week.bucket, [p.time for p in week.sites[0].series][0], week.compare) == (
             "day",
             day_start(TODAY - timedelta(days=6)),
@@ -476,7 +476,7 @@ async def test_access_from_stored_numbers(app: FastAPI, logged_in: AsyncClient, 
         )
 
         # 1つのサイトの表。Radar の一覧で、ボットと運営会社を引く
-        detail = await access_site(db, tenant, site["id"], "last_24_hours", "previous_period", NOW)
+        detail = await access_site(db, tenant, site["id"], "last_24_hours", "previous_period", 0, NOW)
         assert detail is not None
         rows = {(r.name, r.verified): r for r in detail.agents}
         assert [r.requests for r in detail.agents] == sorted((r.requests for r in detail.agents), reverse=True)
@@ -487,27 +487,27 @@ async def test_access_from_stored_numbers(app: FastAPI, logged_in: AsyncClient, 
         assert {p.path for p in detail.pages if p.status_404} == {"/wp-login.php", "/.env"}
 
         # 行を押したときの中身
-        item = await access_item(db, tenant, site["id"], "agent", gpt.key, "last_24_hours", "previous_period", NOW)
+        item = await access_item(db, tenant, site["id"], "agent", gpt.key, "last_24_hours", "previous_period", 0, NOW)
         assert item is not None and item.totals.requests == gpt.requests
         assert [(st.status, st.action) for st in item.statuses] == [(403, "block")]
         assert {p.status for p in item.pages} == {403} and len(item.series) == 24
         assert item.first_seen == NOW.replace(minute=0) - timedelta(hours=23) and item.last_seen == NOW.replace(minute=0)
-        page = await access_item(db, tenant, site["id"], "page", "/wp-login.php", "last_7_days", "previous_period", NOW)
+        page = await access_item(db, tenant, site["id"], "page", "/wp-login.php", "last_7_days", "previous_period", 0, NOW)
         assert page is not None and {a.name for a in page.agents} == {"python-requests/2.32.3", "Googlebot/2.1"}
         assert [st.status for st in page.statuses] == [404]
         for kind, value in (("agent", "999999"), ("agent", "abc"), ("page", "/nothing")):
-            assert await access_item(db, tenant, site["id"], kind, value, "last_24_hours", "none", NOW) is None
+            assert await access_item(db, tenant, site["id"], kind, value, "last_24_hours", "none", 0, NOW) is None
 
         # クローラー（運営会社ごと）。Googlebot と名乗る判定なしの分は、Google の「判定なし」に入る
-        crawlers = await access_crawlers(db, tenant, "last_24_hours", "previous_period", NOW)
+        crawlers = await access_crawlers(db, tenant, "last_24_hours", "previous_period", 0, NOW)
         assert [c.key for c in crawlers.crawlers] == ["Google", "OpenAI"]
         google_site = crawlers.crawlers[0].sites[0]
         assert 0 < google_site.unverified_requests < google_site.requests and google_site.compare is not None
-        crawler = await access_crawler(db, tenant, "Google", [site["id"]], "last_24_hours", "previous_period", NOW)
+        crawler = await access_crawler(db, tenant, "Google", [site["id"]], "last_24_hours", "previous_period", 0, NOW)
         assert crawler is not None and len(crawler.agents) == 2 and len(crawler.sites[0].series) == 24
         assert sum(p.requests for p in crawler.sites[0].series) == crawler.totals.requests
         assert {st.status for st in crawler.statuses} == {200, 404}
-        assert await access_crawler(db, tenant, "Nobody", [site["id"]], "last_24_hours", "none", NOW) is None
+        assert await access_crawler(db, tenant, "Nobody", [site["id"]], "last_24_hours", "none", 0, NOW) is None
 
 
 async def test_access_api(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:

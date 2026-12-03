@@ -2,10 +2,11 @@ import type { AccessCompare, AccessPeriod, AccessTotals } from "@/lib/types";
 
 // アクセスの画面の指標の計算と書き方（docs/01_design/screen_design.md §9）
 
+// 期間の名前は、スマホで期間の選択の幅を詰めるため短くした（2026-12-03 利用者の決定。初めは「直近24時間」など）
 export const PERIODS: { value: AccessPeriod; label: string }[] = [
-  { value: "last_24_hours", label: "直近24時間" },
-  { value: "last_7_days", label: "直近7日" },
-  { value: "last_30_days", label: "直近30日" },
+  { value: "last_24_hours", label: "24時間" },
+  { value: "last_7_days", label: "7日間" },
+  { value: "last_30_days", label: "30日間" },
 ];
 
 export const COMPARES: { value: AccessCompare; label: string }[] = [

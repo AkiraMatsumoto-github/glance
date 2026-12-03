@@ -1,5 +1,7 @@
 """アクセスの画面のデモの API（GET /api/demo/access…。glance/access/）。"""
 
+from datetime import datetime, timedelta
+
 from httpx import AsyncClient
 
 from glance.access.bots import BotMatcher, bots_from_radar
@@ -32,6 +34,21 @@ async def test_demo_periods(client: AsyncClient) -> None:
     month = (await client.get("/api/demo/access?period=last_30_days")).json()
     assert month["bucket"] == "day" and len(month["sites"][0]["series"]) == len(month["sites"][0]["compare_series"]) == 30
     assert (await client.get("/api/demo/access?period=last_90_days")).status_code == 422
+    assert (await client.get("/api/demo/access?shift=1")).status_code == 422
+
+
+async def test_demo_shift(client: AsyncClient) -> None:
+    # ‹ で動かすと、期間の長さずつ前に。動かした期間は、最後の区切りの終わりまでそろった期間（2026-12-03 利用者の決定）
+    now = (await client.get("/api/demo/access?period=last_7_days")).json()
+    moved = (await client.get("/api/demo/access?period=last_7_days&shift=-1")).json()
+    start, end = (datetime.fromisoformat(moved["period"][k]) for k in ("start", "end"))
+    assert end - start == timedelta(days=7) and end == datetime.fromisoformat(now["period"]["start"])
+    assert moved["compare"]["end"] == moved["period"]["start"]
+    assert len(moved["sites"][0]["series"]) == len(moved["sites"][0]["compare_series"]) == 7
+    day = (await client.get("/api/demo/access?period=last_24_hours&shift=-1")).json()
+    start, end = (datetime.fromisoformat(day["period"][k]) for k in ("start", "end"))
+    assert end - start == timedelta(hours=24) and len(day["sites"][0]["series"]) == 24
+    assert day["sites"][0]["totals"]["requests"] == sum(p["requests"] for p in day["sites"][0]["series"])
     assert (await client.get("/api/demo/access?compare=previous_year")).status_code == 422
 
 

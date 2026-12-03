@@ -105,8 +105,8 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("参照元/メディア", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    # 推移は、今日・昨日・過去7日（既定）なら1時間ごとで始まる（2026-12-01 利用者の決定）。1時間ごとは、比べる期間も昨日までの
-    # 14日と今日に入るときだけ（過去28日は押せない）。期間を変えると、区切りはその期間の初めに戻る
+    # 推移は、今日・昨日・7日間（既定）なら1時間ごとで始まる（2026-12-01 利用者の決定）。1時間ごとは、比べる期間も昨日までの
+    # 14日と今日に入るときだけ（28日間は押せず、日ごとで出る）。期間を変えると、区切りはその期間の初めに戻る
     hourly = page.get_by_role("button", name="1時間ごと", exact=True)
     daily = page.get_by_role("button", name="日ごと", exact=True)
     period = page.get_by_label("期間", exact=True)
@@ -119,18 +119,31 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
     expect(daily).to_have_attribute("aria-pressed", "true")
     expect(hourly).to_be_disabled()
-    # 今日（途中）は1時間ごとで始まり、取り込んだ時刻を出す
-    period.select_option("today")
-    _idle(page)
-    expect(hourly).to_have_attribute("aria-pressed", "true")
-    expect(page.get_by_text("に取り込んだデータ").first).to_be_visible()
-    # 昨日（丸1日）も1時間ごとで始まり、いつまでのデータかを出す（2026-12-03 利用者の依頼）
-    period.select_option("yesterday")
-    _idle(page)
-    expect(hourly).to_have_attribute("aria-pressed", "true")
-    expect(page.get_by_text("までのデータ").first).to_be_visible()
+    # 今日（途中）・昨日（丸1日。2026-12-03 利用者の依頼）も1時間ごとで始まる
+    for day in ("today", "yesterday"):
+        period.select_option(day)
+        _idle(page)
+        expect(hourly).to_have_attribute("aria-pressed", "true")
     period.select_option("last_7_days")
     _idle(page)
+    expect(hourly).to_have_attribute("aria-pressed", "true")
+    # 固定バーの ‹ › で、期間の長さずつ動かす。いまの期間より先へは動かせない（2026-12-03 利用者の決定）。前の7日は、比べる
+    # 期間が1時間ごとの数字のある日の外なので、日ごとで出る。› で戻ると、また1時間ごと
+    back = page.get_by_role("button", name="期間を前へ")
+    forward = page.get_by_role("button", name="期間を次へ")
+    shown = back.locator("..")
+    expect(forward).to_be_disabled()
+    latest = shown.inner_text()
+    back.click()
+    _idle(page)
+    expect(shown).not_to_have_text(latest)
+    expect(forward).to_be_enabled()
+    expect(daily).to_have_attribute("aria-pressed", "true")
+    expect(hourly).to_be_disabled()
+    forward.click()
+    _idle(page)
+    expect(shown).to_have_text(latest)
+    expect(forward).to_be_disabled()
     expect(hourly).to_have_attribute("aria-pressed", "true")
     # 表は見出しで並べ替える（多い順・増えた順の切り替えは無い）。「前と比べて」は差の大きい順から
     landing = page.locator("section").filter(has=page.get_by_role("heading", name="ページ", exact=True))
@@ -139,6 +152,17 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     change.get_by_role("button").click()
     expect(change).to_have_attribute("aria-sort", "descending")
     expect(landing.get_by_role("columnheader", name="セッション")).to_have_attribute("aria-sort", "none")
+    # 比べる期間は、フィルターの印を押して選ぶ。比べないと「前と比べて」の列が無くなる
+    page.get_by_role("button", name="フィルター").click()
+    compare = page.get_by_label("比べる", exact=True)
+    compare.select_option("none")
+    _idle(page)
+    expect(change).to_have_count(0)
+    compare.select_option("previous_period")
+    _idle(page)
+    expect(change).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(compare).to_be_hidden()
     # ページ・国・イベントの表は、上のカードで選んだサイトだけで作る（2026-12-01 利用者の依頼）。2つ以上ならサイトの列を出す。
     # 国は日本語の名前で出す
     others = page.locator("section").filter(has=page.get_by_role("heading", name="国", exact=True))
@@ -153,9 +177,14 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _site_card(page, "デモサイト B").click()
     expect(others.get_by_text("サイトを選んでください。")).to_be_visible()
 
-    # 条件はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（2026-12-01 利用者の決定）。SEO と GA4 は別々に持つ
+    # 条件はブラウザに保存し、画面を移っても読み込み直しても前の条件で開く（2026-12-01 利用者の決定）。SEO と GA4 は別々に持つ。
+    # ‹ › で動かした位置は保存しない（開き直すと、いまの期間。2026-12-03 利用者の決定）。言語はフィルターの中
     page.get_by_label("期間", exact=True).select_option("this_month")
+    page.get_by_role("button", name="フィルター").click()
     page.get_by_label("言語", exact=True).select_option("all")
+    page.keyboard.press("Escape")
+    _idle(page)
+    page.get_by_role("button", name="期間を前へ").click()
     _idle(page)
     page.get_by_role("navigation").get_by_role("link", name="SEO").click()
     expect(page.get_by_label("期間", exact=True)).to_have_value("last_28_days")
@@ -163,7 +192,10 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(page.get_by_label("期間", exact=True)).to_have_value("this_month")
     page.reload()
     expect(page.get_by_label("期間", exact=True)).to_have_value("this_month")
+    expect(page.get_by_role("button", name="期間を次へ")).to_be_disabled()
+    page.get_by_role("button", name="フィルター").click()
     expect(page.get_by_label("言語", exact=True)).to_have_value("all")
+    page.keyboard.press("Escape")
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
 
     # 設定は見るだけ（デモにはログアウトも無い）
@@ -228,8 +260,7 @@ def test_link_import_and_seo(page: Page, base_url: str) -> None:
     # SEO: 画面を開くと、紐づけたサイトを裏で取り込み（ダミーの Google・Bing・サイトマップ）、終わると数字が出る
     page.get_by_role("navigation").get_by_role("link", name="SEO").click()
     expect(page.get_by_text("取り込み中…")).to_be_visible(timeout=20_000)
-    expect(page.get_by_text("までのデータ").first).to_be_visible(timeout=40_000)
-    expect(page.get_by_text("取り込み中…")).to_have_count(0)
+    expect(page.get_by_text("取り込み中…")).to_have_count(0, timeout=40_000)
     _idle(page)
     expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
     index = page.locator("section").filter(has=page.get_by_role("heading", name="インデックス", exact=True))
@@ -254,8 +285,7 @@ def test_link_cloudflare_and_access(page: Page, base_url: str) -> None:
     # アクセス: 画面を開くと裏で取り込み（「取り込み中…」）、終わると数字が出る。クローラーの行を押すと中身が出る
     page.get_by_role("navigation").get_by_role("link", name="アクセス").click()
     expect(page.get_by_text("取り込み中…")).to_be_visible(timeout=20_000)
-    expect(page.get_by_text("に取得").first).to_be_visible(timeout=40_000)
-    expect(page.get_by_text("取り込み中…")).to_have_count(0)
+    expect(page.get_by_text("取り込み中…")).to_have_count(0, timeout=40_000)
     _idle(page)
     expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
     crawlers = page.locator("section").filter(has=page.get_by_role("heading", name="クローラー"))
