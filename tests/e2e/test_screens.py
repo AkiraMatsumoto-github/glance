@@ -198,10 +198,11 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     page.keyboard.press("Escape")
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
 
-    # 設定は見るだけ（デモにはログアウトも無い）
+    # 設定は見るだけ（デモにはログアウトも無く、その所に「ログイン」がある。2026-12-03 利用者の決定）
     page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)
     expect(page.get_by_role("button", name="ログアウト")).to_have_count(0)
+    expect(page.get_by_role("main").get_by_role("link", name="ログイン")).to_be_visible()
     assert page.get_by_role("button", name="削除").first.is_disabled()
     # Cloudflare の列: トークンと、そのトークンで見られるドメインが出る。保存はできない
     row = page.get_by_role("row").filter(has=page.get_by_label("デモサイト Aの名前"))
@@ -212,6 +213,15 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("末尾 demo")).to_be_visible()
     assert dialog.get_by_role("button", name="保存", exact=True).is_disabled()
     page.keyboard.press("Escape")
+
+    # スマホでは、ヘッダーを出さず、メニューを画面の下に印だけで並べる（2026-12-03 利用者の決定）。印を押すと画面を移る
+    page.set_viewport_size({"width": 390, "height": 700})
+    nav = page.get_by_role("navigation")
+    box = nav.bounding_box()
+    assert box is not None and box["y"] + box["height"] == 700
+    expect(page.get_by_role("link", name="Glance")).to_be_hidden()
+    nav.get_by_role("link", name="SEO").click()
+    expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
 
 
 def test_policy_pages(page: Page, base_url: str) -> None:

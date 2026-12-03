@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { Me } from "@/lib/types";
 
@@ -34,5 +35,15 @@ export function LogoutButton() {
     <Button variant="ghost" size="sm" onClick={logout}>
       ログアウト
     </Button>
+  );
+}
+
+// デモの「ログイン」。本物の「ログアウト」と同じ所（サイトの表の下の右端）に置く（2026-12-03 利用者の決定。スマホでは
+// ヘッダーを出さないので、ヘッダーの「ログイン」が見えないため）
+export function LoginLink() {
+  return (
+    <Link href="/login" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+      ログイン
+    </Link>
   );
 }

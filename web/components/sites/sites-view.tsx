@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
-import { LogoutButton, SignedInAs } from "@/components/sites/account";
+import { LoginLink, LogoutButton, SignedInAs } from "@/components/sites/account";
 import { AddSiteDialog } from "@/components/sites/add-site-dialog";
 import { DeleteSiteDialog } from "@/components/sites/delete-site-dialog";
 import { BingDialog, CloudflareDialog, GscDialog } from "@/components/sites/link-dialogs";
@@ -17,8 +17,8 @@ import { api, errorMessage } from "@/lib/api";
 import type { Site } from "@/lib/types";
 
 // 設定の画面の中身（docs/01_design/screen_design.md §4・§6）。サイトの一覧と、ログイン中のアカウント（固定バー）・
-// 「ログアウト」（表の下の右端）。
-// 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない（ログアウトも無い）。
+// 「ログアウト」（表の下の右端。デモは、同じ所に「ログイン」）。
+// 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない。
 // GA4・Search Console・Bing・Cloudflare は、見やすさのため列を分ける
 export function SitesView({ demo = false }: { demo?: boolean }) {
   const base = demo ? "/api/demo" : "/api";
@@ -152,11 +152,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
           )}
         </div>
 
-        {!demo && (
-          <div className="flex justify-end">
-            <LogoutButton />
-          </div>
-        )}
+        <div className="flex justify-end">{demo ? <LoginLink /> : <LogoutButton />}</div>
 
         <AddSiteDialog
           propertiesUrl={`${base}/ga4/properties`}
