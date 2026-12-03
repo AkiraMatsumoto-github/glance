@@ -51,7 +51,7 @@ def language_matches(choice: str, language: str) -> bool:
 
 
 def default_data_until(today: date) -> date:
-    """数字がある最終日の既定（前日。今日は途中なので、期間には入れない）。デモはいつもこれ。"""
+    """前日（丸1日の数字がある最終日の既定。今日は途中なので入れない）。今日のほかの期間は、ここまでで決める。デモの数字はいつもここまで。"""
     return today - timedelta(days=1)
 
 
@@ -77,14 +77,21 @@ class Periods:
 def periods(
     period: Ga4PeriodName, compare: CompareName, now: datetime, latest: date | None, start: date | None, end: date | None
 ) -> Periods:
-    """latest は、取り込んだ数字がある最終日（デモは default_data_until）。今日のほかの期間は、それ（まだ何も無ければ昨日）までで
-    決める（過去7日・過去28日は前日まで。2026-12-01 利用者の決定）。今日は、今日（途中）の1日。"""
+    """今日は、今日（途中）の1日。ほかの期間は、取り込みが遅れていても昨日までで決める（過去7日・過去28日は前日まで。
+    2026-12-01 利用者の決定。まだ取り込んでいない日は、取り込みが終わるまで 0 で出る）。
+
+    初めは、取り込んだ数字がある最終日までで決めていた。取り込みが2日以上遅れると、過去7日の比べる期間が1時間ごとの数字の
+    ある日（昨日までの HOURLY_DAYS 日と今日）をはみ出し、初めの画面（1時間ごと）がエラーになった（2026-12-03 利用者の決定）。
+    latest は、取り込んだ数字がある最終日（デモは default_data_until）。data_until（いつまでのデータか）だけに使う。"""
     today = now.date()
-    until = None if latest is None else min(latest, default_data_until(today))
+    yesterday = default_data_until(today)
     if period == "today":
         current = Range(today, today)
+    elif period == "yesterday":
+        current = Range(yesterday, yesterday)
     else:
-        current = resolve_period(period, until or default_data_until(today), start, end)
+        current = resolve_period(period, yesterday, start, end)
+    until = None if latest is None else min(latest, yesterday)
     return Periods(now, until, current, resolve_compare(compare, period, current))
 
 

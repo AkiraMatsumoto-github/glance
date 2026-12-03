@@ -16,13 +16,15 @@ import { PageBar, PageBody } from "@/components/page-bar";
 import { useSiteSelection } from "@/components/site-selection";
 import { useStored } from "@/lib/stored";
 import { useSync } from "@/lib/sync";
-import type { Bucket, Ga4, Ga4Rows } from "@/lib/types";
+import type { Bucket, Ga4, Ga4PeriodName, Ga4Rows } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
-// 推移の区切りの初め。今日・過去7日は1時間ごと、ほかは日ごと（2026-12-01 利用者の決定）。前年と比べるときは、比べる期間の
-// 1時間ごとの数字が無い（1時間ごとの表は昨日までの14日と今日だけ）ので日ごと
+// 推移の区切りの初め。今日・昨日・過去7日は1時間ごと、ほかは日ごと（2026-12-01 利用者の決定。昨日は 2026-12-03 に足した）。
+// 前年と比べるときは、比べる期間の1時間ごとの数字が無い（1時間ごとの表は昨日までの14日と今日だけ）ので日ごと
+const HOURLY_PERIODS: Ga4PeriodName[] = ["today", "yesterday", "last_7_days"];
+
 function defaultBucket(filter: Ga4Filter): Bucket {
-  return (filter.period === "today" || filter.period === "last_7_days") && filter.compare !== "previous_year" ? "hour" : "day";
+  return HOURLY_PERIODS.includes(filter.period) && filter.compare !== "previous_year" ? "hour" : "day";
 }
 
 // 最後に取った結果（URL ごと）。ほかの画面から戻ったときや条件を変えたときに、取り終えるまでの間これを出す

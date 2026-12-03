@@ -199,9 +199,21 @@ def test_periods() -> None:
     # まだ何も無ければ None（期間は昨日で決める）
     empty = build.periods("last_7_days", "none", NOW, None, None, None)
     assert (empty.data_until, empty.current.end, empty.before, empty.ranges) == (None, UNTIL, None, [empty.current])
+    # 取り込みが遅れていても、期間は昨日までで決める。過去7日を前の期間と1時間ごとで比べられる（2026-12-03 の不具合。
+    # 取り込んだ最終日までで決めていて、比べる期間が1時間ごとの数字のある日をはみ出し、初めの画面がエラーになった）
+    stale = build.periods("last_7_days", "previous_period", NOW, date(2026, 11, 27), None, None)
+    assert (stale.data_until, stale.current, stale.before) == (date(2026, 11, 27), p.current, p.before)
+    build.check_bucket("hour", stale)
+    assert build.periods("last_month", "none", NOW, date(2026, 10, 31), None, None).current == Range(date(2026, 10, 1), date(2026, 10, 31))
     # 今日は、今日（途中）の1日。前の期間は昨日、前年は前年の同じ日
     assert build.periods("today", "previous_period", NOW, today, None, None).ranges == [Range(today, today), Range(UNTIL, UNTIL)]
     assert build.periods("today", "previous_year", NOW, today, None, None).before == Range(date(2025, 11, 30), date(2025, 11, 30))
+    # 昨日は、昨日の1日。前の期間は一昨日、前年は前年の同じ日。取り込みが遅れていても昨日
+    yesterday = Range(UNTIL, UNTIL)
+    two_days_ago = Range(date(2026, 11, 28), date(2026, 11, 28))
+    assert build.periods("yesterday", "previous_period", NOW, today, None, None).ranges == [yesterday, two_days_ago]
+    assert build.periods("yesterday", "previous_year", NOW, today, None, None).before == Range(date(2025, 11, 29), date(2025, 11, 29))
+    assert build.periods("yesterday", "none", NOW, date(2026, 11, 20), None, None).current == yesterday
 
 
 def test_bucket_starts_stop_at_now() -> None:

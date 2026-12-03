@@ -9,7 +9,7 @@ import type { CompareName, PeriodName, Span } from "@/lib/types";
 
 // 日付で数える画面（SEO・GA4）の固定バー（docs/01_design/screen_design.md §1・§7・§10）。期間・比べる・「更新」と、
 // 画面ごとの操作（SEO の Google/Bing は左端の leading、GA4 の言語などは期間の後ろの trailing）。
-// 期間の選択肢は画面ごとに渡す（GA4 だけ「今日」がある）。
+// 期間の選択肢は画面ごとに渡す（GA4 だけ「今日」「昨日」がある）。
 // PC は「左の操作｜右の更新」の下に実際の期間。スマホは操作で1行を使い、「更新」は2行目の右に回す（バーを低く保つ）
 
 export type DateFilter<P extends string = PeriodName> = {

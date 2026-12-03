@@ -5,7 +5,7 @@
     GET /api/ga4/flows/item    チャネル・参照元/メディアの行を押したときの中身（kind=channel|source_medium、key=名前、
                                sites=画面で選んだサイト）
 
-どれも period（SEO と同じ選び方と、今日（today）。既定は過去7日）・compare・start・end（glance/periods.py）と、
+どれも period（SEO と同じ選び方と、今日（today）・昨日（yesterday）。既定は過去7日）・compare・start・end（glance/periods.py）と、
 language（言語のフィルター。glance/ga4/build.py の language_matches）・exclude_no_landing（ランディングページなしを除く）を受ける。
 本物はログインが要り、取り込んだ表から作る（glance/ga4/service.py。GA4 はここでは呼ばない）。
 デモはログイン不要で、ダミーの数字だけを返す（glance/ga4/demo.py。DB・Google・利用者のデータには触れない）。

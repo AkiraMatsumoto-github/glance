@@ -105,7 +105,7 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("参照元/メディア", exact=True)).to_be_visible(timeout=20_000)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
-    # 推移は、今日・過去7日（既定）なら1時間ごとで始まる（2026-12-01 利用者の決定）。1時間ごとは、比べる期間も昨日までの
+    # 推移は、今日・昨日・過去7日（既定）なら1時間ごとで始まる（2026-12-01 利用者の決定）。1時間ごとは、比べる期間も昨日までの
     # 14日と今日に入るときだけ（過去28日は押せない）。期間を変えると、区切りはその期間の初めに戻る
     hourly = page.get_by_role("button", name="1時間ごと", exact=True)
     daily = page.get_by_role("button", name="日ごと", exact=True)
@@ -124,6 +124,11 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
     expect(hourly).to_have_attribute("aria-pressed", "true")
     expect(page.get_by_text("に取り込んだデータ").first).to_be_visible()
+    # 昨日（丸1日）も1時間ごとで始まり、いつまでのデータかを出す（2026-12-03 利用者の依頼）
+    period.select_option("yesterday")
+    _idle(page)
+    expect(hourly).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("までのデータ").first).to_be_visible()
     period.select_option("last_7_days")
     _idle(page)
     expect(hourly).to_have_attribute("aria-pressed", "true")

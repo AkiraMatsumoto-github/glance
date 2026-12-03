@@ -19,8 +19,13 @@ import type { Ga4, Ga4Language, Ga4PeriodName } from "@/lib/types";
 
 export type Ga4Filter = DateFilter<Ga4PeriodName> & { language: Ga4Language; excludeNoLanding: boolean };
 
-// 期間は、SEO と同じ選び方の前に「今日」（途中。取り直すのは「更新」を押したとき）を足す（2026-12-01 利用者の決定）
-const GA4_PERIODS: { value: Ga4PeriodName; label: string }[] = [{ value: "today", label: "今日" }, ...DATE_PERIODS];
+// 期間は、SEO と同じ選び方の前に「今日」（途中。取り直すのは「更新」を押したとき）と「昨日」（丸1日）を足す
+// （今日は 2026-12-01 利用者の決定、昨日は 2026-12-03 利用者の依頼）
+const GA4_PERIODS: { value: Ga4PeriodName; label: string }[] = [
+  { value: "today", label: "今日" },
+  { value: "yesterday", label: "昨日" },
+  ...DATE_PERIODS,
+];
 
 // 期間の初めは過去7日（前日までの7日）、言語の初めは日本語（日本語以外には、GA4 が除かないボットが多い）
 // （2026-11-30・12-01 利用者の決定）

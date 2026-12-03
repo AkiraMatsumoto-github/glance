@@ -9,10 +9,10 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from glance.periods import PeriodName, TodayName
+from glance.periods import DayName, PeriodName
 from glance.report import Bucket, Span
 
-Ga4PeriodName = PeriodName | TodayName  # GA4 の画面の期間（SEO と同じ選び方に、今日（途中）を足したもの）
+Ga4PeriodName = PeriodName | DayName  # GA4 の画面の期間（SEO と同じ選び方に、今日（途中）・昨日を足したもの）
 RowKind = Literal["landing", "page", "country", "event"]  # 表の種類（ランディングページ・閲覧ページ・国・イベント）
 FlowKind = Literal["channel", "source_medium"]  # 流入の表の種類（チャネル・参照元/メディア）
 

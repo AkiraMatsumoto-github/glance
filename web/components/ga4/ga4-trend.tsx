@@ -36,7 +36,7 @@ export function Ga4Trend({
   onBucket: (bucket: Bucket) => void;
 }) {
   const [metric, setMetric] = useState<Ga4Metric>("page_views");
-  // 目盛りは、1時間ごとでも日付（何日にもまたがるので、時だけでは何日かわからない。1日の中だけ（今日）は時刻）。
+  // 目盛りは、1時間ごとでも日付（何日にもまたがるので、時だけでは何日かわからない。1日の中だけ（今日・昨日）は時刻）。
   // ホバーのカードは区切りの書き方
   const { slot } = bucketFormat(data.bucket);
   const hourly = data.period.start >= data.hourly_from && (data.compare === null || data.compare.start >= data.hourly_from);

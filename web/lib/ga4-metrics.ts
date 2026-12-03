@@ -70,7 +70,7 @@ export function formatMetricAxis(value: number, metric: Ga4Metric): string {
 }
 
 // 推移の目盛り（推移とチャネルの中身で共通）。1時間ごとでも、何日にもまたがるときは日付（時だけでは何日かわからない）。
-// 1日の中だけ（今日など）は時刻
+// 1日の中だけ（今日・昨日）は時刻
 export function trendTick(bucket: Bucket, times: string[]): (iso: string) => string {
   const days = new Set(times.map(formatDayTick)).size;
   return bucket === "hour" && days <= 1 ? formatHourTick : formatDayTick;

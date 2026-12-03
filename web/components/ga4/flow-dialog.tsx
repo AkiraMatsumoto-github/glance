@@ -22,7 +22,7 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
   const t = item.totals;
   const before = item.compare_totals;
   const hasCompare = before !== null;
-  // 目盛りは、1時間ごとでも日付（何日にもまたがるため。1日の中だけ（今日）は時刻。GA4 の推移と同じ）
+  // 目盛りは、1時間ごとでも日付（何日にもまたがるため。1日の中だけ（今日・昨日）は時刻。GA4 の推移と同じ）
   const { slot, unit } = bucketFormat(item.bucket);
   const tick = trendTick(item.bucket, item.sites[0]?.series.map((p) => p.time) ?? []);
   return (
