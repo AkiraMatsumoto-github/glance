@@ -3,7 +3,7 @@
 import { Bot, ChartColumn, Clock, type LucideIcon, Search, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -21,17 +21,13 @@ export const NAV: NavItem[] = [
 ];
 export const DEMO_NAV = NAV.map((item) => ({ ...item, href: item.href === "/" ? "/demo" : `/demo${item.href}` }));
 
-// 中身（main）の見た目。スマホは、固定バーを中身の下に回すため縦並びにし（page-bar.tsx）、画面の下に固定したメニュー
-// （高さ h-14）に固定バーが隠れないよう、その分を空ける
-export const MAIN = "flex-1 max-sm:flex max-sm:flex-col max-sm:pb-14";
-
 // メニュー。いま開いている画面を灰色の面にする。
 // PC はヘッダーの中に文字で並べ、入りきらないときはメニューの中だけ横にスクロールさせる（ページの幅は広げない）。
-// スマホは画面の下に固定し、印だけを等しい幅で並べる（2026-12-03 利用者の決定。GA4 のアプリにならった）
+// スマホは枠（AppShell）のいちばん下に置き、印だけを等しい幅で並べる（2026-12-03 利用者の決定。GA4 のアプリにならった）
 function HeaderNav({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   return (
-    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto text-sm max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:h-14 max-sm:border-t max-sm:bg-surface max-sm:px-2">
+    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto text-sm max-sm:order-last max-sm:h-14 max-sm:shrink-0 max-sm:border-t max-sm:bg-surface max-sm:px-2">
       {items.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
@@ -49,33 +45,45 @@ function HeaderNav({ items }: { items: NavItem[] }) {
   );
 }
 
-// ヘッダー（本物とデモで共通）。PC は上に固定し、左に brand（「Glance」など）とメニュー、右端に end（デモの「ログイン」）。
-// スクロールしても上に固定する。ダイアログ（z-50）より下、本文より上。
-// スマホはヘッダーを出さず、メニューだけを画面の下に固定する（2026-12-03 利用者の決定。縦の幅を空けるため。デモの「ログイン」は
-// 設定の画面に置く）
-export function Header({ items, brand, end }: { items: NavItem[]; brand: ReactNode; end?: ReactNode }) {
-  return (
-    <header className="sticky top-0 z-40 border-b bg-surface max-sm:contents">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-6 max-sm:contents">
-        <div className="flex shrink-0 items-center gap-2 max-sm:hidden">{brand}</div>
-        <HeaderNav items={items} />
-        {end && <div className="ml-auto shrink-0 max-sm:hidden">{end}</div>}
-      </div>
-    </header>
-  );
-}
+// 画面の枠（ログイン後とデモで共通）。ヘッダーと中身（main）。
+// PC は、ヘッダーを上に固定し（左に brand（「Glance」など）とメニュー、右端に end（デモの「ログイン」））、ページ全体を
+// スクロールする。ヘッダーはダイアログ（z-50）より下、本文より上。
+// スマホは、ヘッダーを出さず（デモの「ログイン」は設定の画面に置く）、枠を画面の高さに合わせ、中身だけをスクロールさせる。
+// 中身の下に固定バー（page-bar.tsx）、いちばん下にメニュー（2026-12-03 利用者の決定。縦の幅を空け、親指で届くように）。
+// メニューを画面に固定（position: fixed）すると、ページのスクロールで Safari の下のツールバーが縮むたびに位置がずれ、開いた
+// 直後は押しても反応しないことがあったため、ページ自体はスクロールさせない（ツールバーが縮まない）
+export function AppShell({
+  items,
+  brand,
+  end,
+  children,
+}: {
+  items: NavItem[];
+  brand: ReactNode;
+  end?: ReactNode;
+  children: ReactNode;
+}) {
+  // スマホは中身だけをスクロールするので、画面を移ったら中身をいちばん上に戻す（ページ全体のスクロールと違い、Next.js は
+  // 戻さない）。PC は中身がスクロールしないので、何も起きない
+  const pathname = usePathname();
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 });
+  }, [pathname]);
 
-// ログイン後の画面のヘッダーは「Glance」とメニューだけ。ログイン中のアカウントと「ログアウト」は、設定の画面に置く
-// （2026-12-01 利用者の決定）
-export function AppHeader() {
   return (
-    <Header
-      items={NAV}
-      brand={
-        <Link href="/" className="text-lg font-semibold tracking-tight">
-          Glance
-        </Link>
-      }
-    />
+    <div className="flex flex-1 flex-col max-sm:h-dvh max-sm:flex-none max-sm:overflow-hidden">
+      <header className="sticky top-0 z-40 border-b bg-surface max-sm:contents">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-6 max-sm:contents">
+          <div className="flex shrink-0 items-center gap-2 max-sm:hidden">{brand}</div>
+          <HeaderNav items={items} />
+          {end && <div className="ml-auto shrink-0 max-sm:hidden">{end}</div>}
+        </div>
+      </header>
+      {/* 幅と余白は、各画面が固定バー（PageBar）と中身（PageBody）で持つ。スマホは縦並びで、固定バーを中身の下に回す */}
+      <main ref={main} className="flex-1 max-sm:flex max-sm:min-h-0 max-sm:flex-col max-sm:overflow-y-auto max-sm:overscroll-contain">
+        {children}
+      </main>
+    </div>
   );
 }

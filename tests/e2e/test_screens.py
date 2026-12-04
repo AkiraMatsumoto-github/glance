@@ -228,6 +228,16 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     engine = page.get_by_role("button", name="Google").bounding_box()
     assert refresh is not None and engine is not None
     assert engine["y"] < refresh["y"] < box["y"] < refresh["y"] + refresh["height"] + 20
+    # ページ全体はスクロールせず、中身だけがスクロールする。メニューと固定バーは動かない（2026-12-04 の不具合。ページ全体を
+    # スクロールしていて、iPhone の Safari でツールバーが縮むとメニューがずれた）。画面を移ると、中身はいちばん上に戻る
+    main = page.get_by_role("main")
+    main.evaluate("m => m.scrollBy(0, 2000)")
+    assert main.evaluate("m => m.scrollTop") > 0 and page.evaluate("window.scrollY") == 0
+    assert nav.bounding_box() == box
+    assert page.get_by_role("button", name="更新").bounding_box() == refresh
+    nav.get_by_role("link", name="GA4").click()
+    expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
+    assert main.evaluate("m => m.scrollTop") == 0
 
 
 def test_policy_pages(page: Page, base_url: str) -> None:

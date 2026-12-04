@@ -2,15 +2,15 @@ import type { ReactNode } from "react";
 
 // 画面の組み立て（docs/01_design/screen_design.md §1）。PC はヘッダーの下に固定バー、その下に中身。
 // スマホは、中身の下に固定バー、その下（画面のいちばん下）にメニュー（2026-12-03 利用者の決定。GA4 のアプリにならった）。
-// どちらも、ログイン後・デモの main（app-header.tsx の MAIN）の直下に、固定バー・中身の順に置く
+// どちらも、画面の枠（app-header.tsx の AppShell）の main の直下に、固定バー・中身の順に置く
 
 // 固定バー。画面全体に効く操作（期間・切り替え・更新・追加など）を置き、スクロールしても常に出す。z-20 でカードより上に出す。
 // 面は少し透かし、後ろの中身をぼかして見せる（2026-12-03 利用者の決定。ぼかせないブラウザでは透かさない）。
 // PC は、ヘッダー（高さ 56px・z-40）のすぐ下に付け、画面の端から端まで白い面と下の線で、ヘッダーの2段目のように見せる。
-// スマホは、並びの最後に回し（main は縦並び）、画面の下のメニュー（高さ 56px）のすぐ上に付け、上の線で区切る
+// スマホは、並びの最後に回し（main は縦並びで、中身だけをスクロールする）、main の下の端（メニューのすぐ上）に付け、上の線で区切る
 export function PageBar({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky z-20 bg-surface supports-backdrop-filter:bg-surface/50 supports-backdrop-filter:backdrop-blur-md max-sm:order-last max-sm:bottom-14 max-sm:border-t sm:top-14 sm:border-b">
+    <div className="sticky z-20 bg-surface supports-backdrop-filter:bg-surface/50 supports-backdrop-filter:backdrop-blur-md max-sm:order-last max-sm:bottom-0 max-sm:border-t sm:top-14 sm:border-b">
       <div className="mx-auto max-w-6xl space-y-1.5 px-4 py-2.5 sm:px-6">{children}</div>
     </div>
   );
