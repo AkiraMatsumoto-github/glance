@@ -102,7 +102,7 @@ function Content({ item, colors }: { item: CrawlerItem; colors: Map<number, stri
         colors={colors}
         time={(p) => p.time}
         value={(p) => p.requests}
-        chart={{ title: "リクエスト", format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
+        chart={{ format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
       />
 
       <DialogBlock title="返したステータス">

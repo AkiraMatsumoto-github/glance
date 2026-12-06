@@ -12,15 +12,19 @@
   トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝
   Search Console・Bing は1時間以内、Cloudflare は10分以内に取得ログがあり、どの表も最後の回が成功している。取り終えていれば、
   同じ数を取り直さない。GA4 は押したら毎回取り直す（今日の途中の数字を、押したときに新しくするため。2026-12-01 利用者の決定）。
-  取り込み中のソースは重ねて始めない
-- 様子（GET /api/sync）は、取り込み中のソースを返す。画面は、自分の数字のソースだけを見る（SEO は Search Console・Bing、
-  アクセスは Cloudflare、GA4 は GA4。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO に出ていた）
+  GA4 は、今日を取ったあとに、続けて昨日を取り直す（2026-12-06 利用者の決定。_refresh_steps）。取り込み中のソースは重ねて始めない
+- 様子（GET /api/sync）は、取り込み中のソースと、ソースごとの取り込みが終わった回数を返す。画面は、自分の数字のソースだけを見て
+  （SEO は Search Console・Bing、アクセスは Cloudflare、GA4 は GA4。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、
+  Cloudflare の取り込みでも SEO に出ていた）、終わった回数が増えたら数字を読み直す（GA4 の「更新」は、今日を取り終えた所で
+  読み直すので、昨日を取る間も今日の数字は遅れない）
 """
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
@@ -47,6 +51,9 @@ DAILY_REFRESH_INTERVAL = timedelta(hours=1)
 
 class SyncStatus(BaseModel):
     running: list[Source]  # この顧客の、取り込みが動いているソース（SOURCES の順）
+    # この顧客の、ソースごとの、取り込みが終わった回数（API を起動してから。失敗した回も）。画面は、増えたら数字を読み直す
+    # （GA4 の「更新」は、今日を取り終えた所と、昨日を取り終えた所で1回ずつ増える）
+    finished: dict[Source, int]
 
 
 def _since(now: datetime) -> ColumnElement[datetime]:
@@ -116,44 +123,67 @@ async def _linked_sites(
     return linked
 
 
+# 取り込みの1回分。終わるごとに、終わった回数を増やす（画面は、増えたら数字を読み直す）
+Step = Callable[[], Awaitable[list[Outcome]]]
+
+
+def _open_steps(syncer: Syncer, source: Source, site_ids: list[int]) -> list[Step]:
+    """画面を開いたとき: そのソースを1回取る。"""
+    return [partial(syncer.run, {source}, site_ids)]
+
+
+def _refresh_steps(syncer: Syncer, source: Source, site_ids: list[int]) -> list[Step]:
+    """「更新」を押したとき: GA4 は、今日を取ったあとに、別の回で昨日を取り直す（今日の数字を先に出すため。
+    昨日の数字も遅れて入るので、1日の初めの回だけでは、その日のうちは少ないまま残った。2026-12-06 利用者の決定）。"""
+    steps = _open_steps(syncer, source, site_ids)
+    if source == "ga4":
+        steps.append(partial(syncer.run_ga4_yesterday, site_ids))
+    return steps
+
+
 class AutoSync:
-    """顧客・ソースごとに、裏で動いている取り込みを持つ。API の中（1つのプロセス）だけで数える。"""
+    """顧客・ソースごとに、裏で動いている取り込みと、終わった回数を持つ。API の中（1つのプロセス）だけで数える。"""
 
     def __init__(self, make_syncer: Callable[[datetime], Syncer]) -> None:
         self._make_syncer = make_syncer
         self._tasks: dict[tuple[int, Source], asyncio.Task[None]] = {}
+        self._finished: defaultdict[tuple[int, Source], int] = defaultdict(int)
         self._lock = asyncio.Lock()  # 同時に頼まれても、同じ顧客・ソースの取り込みを重ねて始めない
 
-    def running(self, tenant_id: int) -> list[Source]:
-        return [s for s in SOURCES if (task := self._tasks.get((tenant_id, s))) is not None and not task.done()]
+    def status(self, tenant_id: int) -> SyncStatus:
+        running = [s for s in SOURCES if (task := self._tasks.get((tenant_id, s))) is not None and not task.done()]
+        return SyncStatus(running=running, finished={s: self._finished[(tenant_id, s)] for s in SOURCES})
 
-    async def start(self, db: AsyncSession, tenant_id: int) -> list[Source]:
-        """まだの紐づけがあれば、ソースごとに裏で取り込みを始める（動いているソースは重ねて始めない）。
-        取り込みが動いているソース（今始めたものを含む）を返す。"""
+    async def start(self, db: AsyncSession, tenant_id: int) -> SyncStatus:
+        """まだの紐づけがあれば、ソースごとに裏で取り込みを始める（動いているソースは重ねて始めない）。"""
         async with self._lock:
             now = datetime.now(JST)
-            return self._launch(tenant_id, now, await pending_sites(db, tenant_id, now))
+            return self._launch(tenant_id, now, await pending_sites(db, tenant_id, now), _open_steps)
 
-    async def refresh(self, db: AsyncSession, tenant_id: int, sources: Sequence[Source]) -> list[Source]:
+    async def refresh(self, db: AsyncSession, tenant_id: int, sources: Sequence[Source]) -> SyncStatus:
         """「更新」を押したとき。sources の、取り終えていない紐づけを取る（失敗したままのものも。動いているソースは重ねて始めない）。"""
         async with self._lock:
             now = datetime.now(JST)
-            return self._launch(tenant_id, now, await unfinished_sites(db, tenant_id, now, sources))
+            return self._launch(tenant_id, now, await unfinished_sites(db, tenant_id, now, sources), _refresh_steps)
 
-    def _launch(self, tenant_id: int, now: datetime, plan: dict[Source, list[int]]) -> list[Source]:
-        busy = set(self.running(tenant_id))
+    def _launch(
+        self, tenant_id: int, now: datetime, plan: dict[Source, list[int]], steps: Callable[[Syncer, Source, list[int]], list[Step]]
+    ) -> SyncStatus:
+        busy = set(self.status(tenant_id).running)
         for source, site_ids in plan.items():
             # サイト ID は空にしない（Syncer は空だと全サイトを取るため）
             if source not in busy and site_ids:
-                task = asyncio.create_task(self._run(self._make_syncer(now), source, site_ids, tenant_id))
+                task = asyncio.create_task(self._run(tenant_id, source, steps(self._make_syncer(now), source, site_ids)))
                 self._tasks[(tenant_id, source)] = task
-        return self.running(tenant_id)
+        return self.status(tenant_id)
 
-    async def _run(self, syncer: Syncer, source: Source, site_ids: list[int], tenant_id: int) -> None:
-        try:
-            await syncer.run({source}, site_ids)
-        except Exception:
-            log.exception("画面を開いたときの取り込みが途中で止まった（顧客 %s、%s）", tenant_id, source)
+    async def _run(self, tenant_id: int, source: Source, steps: list[Step]) -> None:
+        for step in steps:
+            try:
+                await step()
+            except Exception:
+                log.exception("画面を開いたときの取り込みが途中で止まった（顧客 %s、%s）", tenant_id, source)
+            self._finished[(tenant_id, source)] += 1
 
     async def wait(self) -> None:
         """動いている取り込みが終わるのを待つ（テスト用）。"""
@@ -193,7 +223,7 @@ def create_auto_sync(app: FastAPI) -> AutoSync:
 
 @router.post("/sync")
 async def start_sync(request: Request, db: Db, user: CurrentUser) -> SyncStatus:
-    return SyncStatus(running=await request.app.state.auto_sync.start(db, user.tenant_id))
+    return await request.app.state.auto_sync.start(db, user.tenant_id)
 
 
 class RefreshRequest(BaseModel):
@@ -202,9 +232,9 @@ class RefreshRequest(BaseModel):
 
 @router.post("/sync/refresh")
 async def refresh_sync(request: Request, db: Db, user: CurrentUser, body: RefreshRequest) -> SyncStatus:
-    return SyncStatus(running=await request.app.state.auto_sync.refresh(db, user.tenant_id, body.sources))
+    return await request.app.state.auto_sync.refresh(db, user.tenant_id, body.sources)
 
 
 @router.get("/sync")
 async def sync_status(request: Request, user: CurrentUser) -> SyncStatus:
-    return SyncStatus(running=request.app.state.auto_sync.running(user.tenant_id))
+    return request.app.state.auto_sync.status(user.tenant_id)

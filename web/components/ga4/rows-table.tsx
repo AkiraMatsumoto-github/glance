@@ -75,6 +75,10 @@ export function RowList({
   const text = KIND_TEXT[kind];
   // ランディングページ・国は、セッションのほかに PV と滞在時間を出す（2026-11-30 利用者の決定。初めはエンゲージ率とキーイベント）
   const withDetail = kind === "landing" || kind === "country";
+  // ページの表は、題が長いので表の幅を決め（狭い画面では横にスクロール）、名前の列で残りの幅を使って、長い題は省略する。
+  // 国・イベントは名前が短いので、表の幅を決めず、名前の列を中身の幅にする（2026-12-06 利用者の報告の対応。ページの表と
+  // 同じ幅にしていて、スマホでは名前の列が広がり、数の列が画面の外に押し出されていた）
+  const pages = kind === "landing" || kind === "page";
   // 並べられる列は、出している列だけ（列を出さなくなったら、初めの並びに戻る）
   const columns: Record<string, SortColumn<Ga4Row>> = {
     name: { value: (row) => rowName(kind, row).name, first: "asc" },
@@ -88,7 +92,7 @@ export function RowList({
   if (shown.length === 0) return <Empty>この期間の数字はありません。</Empty>;
   return (
     <>
-      <Table className="min-w-[760px] table-fixed">
+      <Table className={pages ? "min-w-[760px] table-fixed" : undefined}>
         <TableHeader>
           <TableRow>
             <TableHead className="w-10 pl-4">#</TableHead>

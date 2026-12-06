@@ -44,7 +44,7 @@ function Content({ item, colors }: { item: FlowItem; colors: Map<number, string>
         colors={colors}
         time={(p) => p.time}
         value={(p) => p.sessions}
-        chart={{ title: "セッション", format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
+        chart={{ format: formatNumber, axisFormat: formatCompact, tickFormat: tick, headFormat: slot }}
       />
 
       <DialogBlock title="ランディングページ">

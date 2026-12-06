@@ -8,7 +8,7 @@ GA4 が glance/sync/ga4.py。
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from sqlalchemy import select
@@ -48,29 +48,42 @@ class Syncer:
         self._report = report
         log = SyncLog(sessionmaker, report)
         today = now.astimezone(JST).date()
+        self._ga4 = Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails)
         self._sources: dict[Source, GscSync | BingSync | CloudflareSync | Ga4Sync] = {
             # gsc_months: Search Console の過去分を、その月数前の月初から取る（コマンドの --months。gsc.py）
             "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, gsc_months),
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
             "cloudflare": CloudflareSync(sessionmaker, log, cloudflare_client, cipher, now),
-            "ga4": Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails),
+            "ga4": self._ga4,
         }
 
     async def run(self, sources: set[Source], site_ids: list[int] | None = None) -> list[Outcome]:
         """紐づけた（接続設定の行がある）サイト・ソースを取る。1つが落ちても、ほかは続ける。"""
+        pairs = await self._pairs(sources & set(self._sources), site_ids)
+        return await self._gather(pairs, lambda site, c: self._sources[c.source].run(site, c))
+
+    async def run_ga4_yesterday(self, site_ids: list[int]) -> list[Outcome]:
+        """GA4 を紐づけたサイトの、昨日だけを取り直す（「更新」で今日を取ったあと。glance/sync/auto.py）。"""
+        return await self._gather(await self._pairs({"ga4"}, site_ids), self._ga4.run_yesterday)
+
+    async def _pairs(self, sources: set[Source], site_ids: list[int] | None) -> list[tuple[Site, Connection]]:
+        """紐づけた（接続設定の行がある）サイト・ソース。site_ids が無ければ全サイト。"""
         async with self._sessions() as db:
             query = (
                 select(Site, Connection)
                 .join(Connection, Connection.site_id == Site.id)
-                .where(Connection.source.in_(sources & set(self._sources)))
+                .where(Connection.source.in_(sources))
                 .order_by(Site.sort_order, Site.id, Connection.source)
             )
             if site_ids:
                 query = query.where(Site.id.in_(site_ids))
-            pairs = [(site, connection) for site, connection in await db.execute(query)]
-        # サイト・ソースごとに並べて取る（GSC の上限は、サイトと利用者ごとに1分1,200回）
-        jobs = [self._sources[c.source].run(site, c) for site, c in pairs]
-        results = await asyncio.gather(*jobs, return_exceptions=True)
+            return [(site, connection) for site, connection in await db.execute(query)]
+
+    async def _gather(
+        self, pairs: list[tuple[Site, Connection]], job: Callable[[Site, Connection], Awaitable[list[Outcome]]]
+    ) -> list[Outcome]:
+        """サイト・ソースごとに並べて取る（GSC の上限は、サイトと利用者ごとに1分1,200回）。1つが落ちても、ほかは続ける。"""
+        results = await asyncio.gather(*(job(site, c) for site, c in pairs), return_exceptions=True)
         outcomes: list[Outcome] = []
         for (site, c), result in zip(pairs, results, strict=True):
             if isinstance(result, BaseException):

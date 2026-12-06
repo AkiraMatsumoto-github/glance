@@ -5,6 +5,8 @@
   途中で失敗したら、そこで止める（次回は、取得済みの最終日から続ける）。
 - 過去の日（確定していない3日）は、1日1回取り直せば十分とする。今日（日本時間）の取り込みですでに取り直していれば、今日の分だけを
   取る（「更新」は押すたびに取り込むので、毎回3日前から取ると50秒ほどかかった。2026-12-01 利用者の決定）。1時間ごとの表も同じ。
+  「更新」では、今日を取ったあとに昨日を取り直す（run_yesterday。GA4 は昨日の数字も数時間遅れて入るので、1日の初めの回が
+  早い時刻だと、その日のうちは昨日が少ないまま残った。今日の数字を先に出すため、別の回にする。2026-12-06 利用者の決定）。
 - ランディングページは、日ごとに、全体の表のセッションの多い順に上位300と、残りを足した「(その他)」にまとめる。上位300は
   全体の表で決め、ランディングページを持つどの表も同じページを残す（(not set) はいつも残す。2026-11-30 利用者の決定）。
   閲覧ページは、PV の多い順に上位300と「(その他)」（タイトルは空）。
@@ -21,7 +23,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, func, select
@@ -255,11 +257,19 @@ class Ga4Sync:
         self._slots: defaultdict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(GA4_CONCURRENCY))
 
     async def run(self, site: Site, connection: Connection) -> list[Outcome]:
+        """取得済みの最終日の3日前から今日まで（今日の取り込みで過去の日をもう取り直していれば、今日だけ）。"""
+        return await self._run_days(site, connection, await self._days(site.id), await self._hourly_days(site.id))
+
+    async def run_yesterday(self, site: Site, connection: Connection) -> list[Outcome]:
+        """昨日だけを取り直す（「更新」で今日を取ったあと。GA4 は昨日の数字も遅れて入るため。glance/sync/auto.py）。"""
+        yesterday = [self._today - timedelta(days=1)]
+        return await self._run_days(site, connection, yesterday, yesterday)
+
+    async def _run_days(self, site: Site, connection: Connection, days: list[date], hourly_days: list[date]) -> list[Outcome]:
+        """days（日ごとの表）と hourly_days（1時間ごとの表）を古い順に取り、表ごとに取得ログを書く。"""
         started_at = datetime.now(UTC)
         target = connection.target
         assert target
-        days = await self._days(site.id)
-        hourly_days = await self._hourly_days(site.id)
         daily_end: date | None = None  # 取り終えた最後の日
         hourly_end: date | None = None
         rows = dict.fromkeys([*(t.name for t in DAILY_TABLES), HOURLY_TABLE], 0)

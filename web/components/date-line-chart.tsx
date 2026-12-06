@@ -3,12 +3,14 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TooltipContentProps } from "recharts";
 
+import { PointerWatch, useChartPointer } from "@/components/chart-pointer";
 import { SiteName } from "@/components/site-name";
 import { TOTAL_COLOR, TOTAL_KEY, formatDate, formatShortDate } from "@/lib/format";
 
 // 区切りごとの折れ線（docs/01_design/screen_design.md §5・§7・§9、design_guideline.md §5）。
 // 推移の節（SEO・アクセス・GA4。trend-section.tsx）、SEO のインデックスの節、クローラーの中身で使う（1時間・1日。目盛りとカードの見出しの書き方を渡す）。
-// 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード。比べる期間は、同じ色の薄い破線で重ねる
+// 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード（いちばん上の線より下にあるときだけ。スクロールしたら消す。
+// chart-pointer.tsx）。比べる期間は、同じ色の薄い破線で重ねる
 
 // 比べる期間の破線の濃さ。この期間の線より目立たないよう薄くする（凡例の破線もこれに合わせる）
 export const COMPARE_OPACITY = 0.45;
@@ -27,7 +29,6 @@ export type Series = {
 export type ChartProps = {
   rows: DateRow[];
   series: Series[];
-  title: string; // ホバーのカードの見出し（指標の名前）
   format: (value: number) => string;
   axisFormat: (value: number) => string;
   fitToValues?: boolean; // 縦軸を 0 からではなく、値のある範囲に合わせる（掲載順位。0 からだと線が潰れる）
@@ -88,7 +89,9 @@ function dateHead(key: string, main: string): string {
   return formatDate(key, { weekday: true, year: key.slice(0, 4) !== main.slice(0, 4) });
 }
 
-function TooltipCard({ active, payload, series, title, format, headFormat = dateHead }: TooltipContentProps & ChartProps) {
+// ホバーのカード。指標の名前の見出しは出さず、行の間を詰めて高さを抑える（2026-12-06 利用者の依頼。指標はグラフの上の切り替えで
+// わかる。初めは「セッション」などの見出しがあり、行の間も広く、スマホで線を大きく隠した）
+function TooltipCard({ active, payload, series, format, headFormat = dateHead }: TooltipContentProps & ChartProps) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload as DateRow;
   // 比べる期間の日。比べる期間のほうが短いときは、終わりのほうの日にない
@@ -99,8 +102,7 @@ function TooltipCard({ active, payload, series, title, format, headFormat = date
     return typeof v === "number" ? format(v) : "—";
   };
   return (
-    <div className="min-w-48 rounded-xl border bg-surface px-3 py-2.5 text-xs leading-normal shadow-pop">
-      <div className="mb-2 font-medium text-ink">{title}</div>
+    <div className="min-w-48 rounded-xl border bg-surface px-3 py-2 text-xs leading-snug shadow-pop">
       <table className="w-full tabular-nums">
         <thead className="text-ink-3">
           <tr>
@@ -111,8 +113,8 @@ function TooltipCard({ active, payload, series, title, format, headFormat = date
         </thead>
         <tbody>
           {series.map((s) => (
-            <tr key={s.key} className={s.total ? "border-t font-medium text-ink" : undefined}>
-              <td className="py-0.5">
+            <tr key={s.key} className={s.total ? "border-t font-medium text-ink [&>td]:pt-1" : undefined}>
+              <td>
                 <SiteName name={s.name} color={s.color} className={s.total ? undefined : "text-ink-2"} />
               </td>
               <td className="pl-4 text-right font-medium text-ink">{value(s.key)}</td>
@@ -129,12 +131,20 @@ export function DateLineChart(props: ChartProps) {
   const { rows, series, axisFormat, fitToValues = false, tickFormat = formatShortDate } = props;
   // 横軸の目盛りは、始め・真ん中・終わりの3つ
   const ticks = rows.length ? [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])].map((i) => rows[i].date) : [];
+  const pointer = useChartPointer();
+  const lineKeys = series.flatMap((s) => (s.compareKey ? [s.key, s.compareKey] : [s.key])); // 描く線（比べる期間の破線も）
 
   return (
     <div className="h-72 w-full [&_.recharts-cartesian-axis-tick_text]:tabular-nums">
       <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 800, height: 288 }}>
         {/* 左右の余白は、横軸の端の目盛りが切れない幅 */}
-        <LineChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
+        <LineChart
+          data={rows}
+          margin={{ top: 8, right: 16, bottom: 0, left: 24 }}
+          onMouseMove={pointer.resume}
+          onTouchStart={pointer.resume}
+        >
+          <PointerWatch keys={lineKeys} onChange={pointer.setOnLines} />
           <CartesianGrid vertical={false} stroke="var(--grid)" />
           <XAxis
             dataKey="date"
@@ -154,7 +164,11 @@ export function DateLineChart(props: ChartProps) {
             tickFormatter={axisFormat}
             tick={{ fill: "var(--ink-3)", fontSize: 12 }}
           />
-          <Tooltip content={(p) => <TooltipCard {...p} {...props} />} cursor={{ stroke: "var(--ink-3)", strokeWidth: 1 }} />
+          <Tooltip
+            active={pointer.visible ? undefined : false}
+            content={(p) => <TooltipCard {...p} {...props} />}
+            cursor={{ stroke: "var(--ink-3)", strokeWidth: 1 }}
+          />
           {/* 比べる期間の破線を先に描き、この期間の線の下に置く。破線には点を付けない（この期間の線と見分けるため） */}
           {series
             .filter((s) => s.compareKey)
@@ -185,7 +199,7 @@ export function DateLineChart(props: ChartProps) {
               strokeLinecap="round"
               strokeLinejoin="round"
               dot={{ r: 3, fill: s.color, stroke: "var(--surface)", strokeWidth: 1.5 }}
-              activeDot={{ r: 5, fill: s.color, stroke: "var(--surface)", strokeWidth: 2 }}
+              activeDot={pointer.visible && { r: 5, fill: s.color, stroke: "var(--surface)", strokeWidth: 2 }}
               isAnimationActive={false}
             />
           ))}

@@ -350,16 +350,16 @@ async def test_relinking_to_another_zone_refetches(app: FastAPI, logged_in: Asyn
 
 async def test_open_syncs_cloudflare_every_ten_minutes(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
     await linked_site(logged_in)
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare", "ga4"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["cloudflare", "ga4"]
     await app.state.auto_sync.wait()
     runs = "SELECT count(*) FROM sync_runs WHERE source = 'cloudflare'"
     first = _count(database_url, runs)
     assert first == 3
 
     # 10分たつまでは取り直さない（GA4 は1日1回なので、Cloudflare の取得ログだけ古くする）
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == []
     db_query(database_url, "UPDATE sync_runs SET started_at = started_at - interval '11 minutes' WHERE source = 'cloudflare'")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["cloudflare"]
     await app.state.auto_sync.wait()
     assert _count(database_url, runs) == first + 2  # 1日ごと・1時間ごと（ボットの一覧は1日1回）
 
@@ -378,7 +378,7 @@ async def test_refresh_skips_finished_links(app: FastAPI, logged_in: AsyncClient
     runs = "SELECT count(*) FROM sync_runs WHERE source = 'cloudflare'"
     first = _count(database_url, runs)
     # 10分以内に取り終えていれば、「更新」でも同じ数を取り直さない
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json()["running"] == []
     # 表のどれかの最後の回が失敗していれば、取り直す
     db_query(
         database_url,
@@ -386,11 +386,11 @@ async def test_refresh_skips_finished_links(app: FastAPI, logged_in: AsyncClient
         " VALUES (%s, 'cloudflare', 'cf_hour', 'demo-a.example', 0, false, 'x', now())",
         (site["id"],),
     )
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": ["cloudflare"]}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json()["running"] == ["cloudflare"]
     await app.state.auto_sync.wait()
     assert _count(database_url, runs) == first + 1 + 2  # 入れた失敗の1回と、取り直した1日ごと・1時間ごと
     # 失敗の後に成功していれば、取り終えたとみる
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json()["running"] == []
 
 
 async def test_refresh_retries_after_failure(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
@@ -402,8 +402,8 @@ async def test_refresh_retries_after_failure(app: FastAPI, logged_in: AsyncClien
     await app.state.auto_sync.wait()
     assert _count(database_url, "SELECT count(*) FROM cf_site_stats") == 0
     app.state.cloudflare_client = good
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": ["cloudflare"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == []
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json()["running"] == ["cloudflare"]
     await app.state.auto_sync.wait()
     assert _count(database_url, "SELECT count(*) FROM cf_site_stats") > 0
 
@@ -412,7 +412,7 @@ async def test_refresh_needs_sources_and_login(client: AsyncClient, logged_in: A
     assert (await logged_in.post("/api/sync/refresh", json={"sources": []})).status_code == 422
     assert (await logged_in.post("/api/sync/refresh", json={"sources": ["realtime"]})).status_code == 422
     # 紐づけが無ければ何も始めない
-    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).json()["running"] == []
     client.cookies.clear()
     assert (await client.post("/api/sync/refresh", json={"sources": ["cloudflare"]})).status_code == 401
 
@@ -440,17 +440,17 @@ async def test_open_syncs_each_source_separately(app: FastAPI, logged_in: AsyncC
     gated = Gated()
     app.state.cloudflare_client = gated
     await linked_site(logged_in)
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare", "ga4"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["cloudflare", "ga4"]
     await _wait_until(logged_in, ["cloudflare"])
     # Cloudflare の取り込み中でも、新しく紐づけた Search Console（と、追加したサイトの GA4）は待たずに始める。様子はソースごとに返す
     await add_site(logged_in, "900000002", "sc-domain:logishift.example")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "cloudflare", "ga4"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["gsc", "cloudflare", "ga4"]
     await _wait_until(logged_in, ["cloudflare"])
     # 動いている Cloudflare は、重ねて始めない
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["cloudflare"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["cloudflare"]
     gated.gate.set()
     await app.state.auto_sync.wait()
-    assert (await logged_in.get("/api/sync")).json() == {"running": []}
+    assert (await logged_in.get("/api/sync")).json()["running"] == []
 
 
 # --- 貯めた数からの集計 -----------------------------------------------------------------------------

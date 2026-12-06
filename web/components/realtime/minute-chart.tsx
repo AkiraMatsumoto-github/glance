@@ -3,6 +3,8 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TooltipContentProps } from "recharts";
 
+import { PointerWatch, useChartPointer } from "@/components/chart-pointer";
+import { siteKey } from "@/components/date-line-chart";
 import { SiteName } from "@/components/site-name";
 import { TOTAL_COLOR, TOTAL_KEY, formatCompact, formatNumber } from "@/lib/format";
 import type { Metric, OkSite } from "@/lib/types";
@@ -53,7 +55,8 @@ function dotStyle(color: string | undefined) {
 }
 
 // 分ごとの推移（docs/01_design/screen_design.md §3、design_guideline.md §5）。
-// 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード
+// 補助線は横だけ、縦軸は右、各値に点、ホバーで縦線と全系列の値のカード（いちばん上の線より下にあるときだけ。スクロールしたら消す。
+// chart-pointer.tsx）
 export function MinuteChart({ sites, colors, metric, showTotal }: ChartProps) {
   // 29分前から今まで30点。合計は、選んだサイトを足した値
   const rows = Array.from({ length: 30 }, (_, i) => {
@@ -67,27 +70,24 @@ export function MinuteChart({ sites, colors, metric, showTotal }: ChartProps) {
     return point;
   });
 
-  const line = (key: string, name: string, color: string | undefined) => (
-    <Line
-      key={key}
-      dataKey={key}
-      name={name}
-      type="linear"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      dot={dotStyle(color)}
-      activeDot={{ r: 5, fill: color, stroke: "var(--surface)", strokeWidth: 2 }}
-      isAnimationActive={false}
-    />
-  );
+  const pointer = useChartPointer();
+  // 描く線。合計は最後に描いて、サイトの線の上に出す
+  const lines = [
+    ...sites.map((site) => ({ key: siteKey(site.site_id), name: site.name, color: colors.get(site.site_id) })),
+    ...(showTotal ? [{ key: TOTAL_KEY, name: "合計", color: TOTAL_COLOR }] : []),
+  ];
 
   return (
     <div className="h-72 w-full [&_.recharts-cartesian-axis-tick_text]:tabular-nums">
       <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 800, height: 288 }}>
         {/* 左右の余白は、横軸の端の目盛り（29分前・今）が切れない幅 */}
-        <LineChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
+        <LineChart
+          data={rows}
+          margin={{ top: 8, right: 16, bottom: 0, left: 24 }}
+          onMouseMove={pointer.resume}
+          onTouchStart={pointer.resume}
+        >
+          <PointerWatch keys={lines.map((l) => l.key)} onChange={pointer.setOnLines} />
           <CartesianGrid vertical={false} stroke="var(--grid)" />
           <XAxis
             dataKey="minutes_ago"
@@ -108,14 +108,27 @@ export function MinuteChart({ sites, colors, metric, showTotal }: ChartProps) {
             tick={{ fill: "var(--ink-3)", fontSize: 12 }}
           />
           <Tooltip
+            active={pointer.visible ? undefined : false}
             content={(props) => (
               <TooltipCard {...props} sites={sites} colors={colors} metric={metric} showTotal={showTotal} />
             )}
             cursor={{ stroke: "var(--ink-3)", strokeWidth: 1 }}
           />
-          {sites.map((site) => line(`s${site.site_id}`, site.name, colors.get(site.site_id)))}
-          {/* 合計は最後に描いて、サイトの線の上に出す */}
-          {showTotal && line(TOTAL_KEY, "合計", TOTAL_COLOR)}
+          {lines.map(({ key, name, color }) => (
+            <Line
+              key={key}
+              dataKey={key}
+              name={name}
+              type="linear"
+              stroke={color}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              dot={dotStyle(color)}
+              activeDot={pointer.visible && { r: 5, fill: color, stroke: "var(--surface)", strokeWidth: 2 }}
+              isAnimationActive={false}
+            />
+          ))}
         </LineChart>
       </ResponsiveContainer>
     </div>

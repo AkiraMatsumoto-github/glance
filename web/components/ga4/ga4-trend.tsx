@@ -39,7 +39,6 @@ export function Ga4Trend({
   // ホバーのカードは区切りの書き方
   const { slot } = bucketFormat(data.bucket);
   const hourly = data.period.start >= data.hourly_from && (data.compare === null || data.compare.start >= data.hourly_from);
-  const label = GA4_METRICS.find((m) => m.value === metric)?.label ?? "";
 
   return (
     <TrendSection
@@ -73,7 +72,6 @@ export function Ga4Trend({
       value={(p) => metricValue(p, metric)}
       total={(points) => metricValue(addCounts(points), metric)}
       chart={{
-        title: label,
         format: (v) => formatMetricValue(v, metric),
         axisFormat: (v) => formatMetricAxis(v, metric),
         tickFormat: trendTick(data.bucket, data.sites[0]?.series.map((p) => p.time) ?? []),

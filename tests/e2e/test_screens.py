@@ -88,6 +88,36 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     assert headings[-3:] == ["ページ", "国", "イベント"]
     channels = page.locator("section").filter(has=page.get_by_role("heading", name="チャネル"))
     expect(channels.get_by_role("cell", name="Organic Search")).to_be_visible()
+    # 推移のカード（と縦の線・大きい点）は、いちばん上の線より下にあるときだけ出し、スクロールしたら消す。次に動かすと、また出す
+    # （2026-12-06 利用者の依頼。スマホで、線の無い所に触れただけでカードが出て、残っていた。PC のマウスも同じ決まり）
+    chart = page.locator(".recharts-wrapper").first
+    chart.scroll_into_view_if_needed()
+    plot = chart.locator(".recharts-cartesian-grid").bounding_box()
+    assert plot is not None
+    cursor = chart.locator(".recharts-tooltip-cursor")
+    # いちばん上の線がいちばん低い区切り（線の点の位置から選ぶ）。その上には、線の無い所がある
+    x, top = chart.evaluate(
+        """c => {
+          const tops = new Map();
+          for (const dot of c.querySelectorAll(".recharts-line-dots circle")) {
+            const r = dot.getBoundingClientRect();
+            const x = Math.round(r.x + r.width / 2);
+            tops.set(x, Math.min(tops.get(x) ?? Infinity, r.y + r.height / 2));
+          }
+          return [...tops].reduce((a, b) => (b[1] > a[1] ? b : a));
+        }"""
+    )
+    assert top > plot["y"] + 40
+    page.mouse.move(x, plot["y"] + plot["height"] - 3)  # 横軸のすぐ上（どの線より下）
+    expect(cursor).to_have_count(1)
+    page.mouse.move(x + 1, plot["y"] + 3)  # いちばん上の目盛りのすぐ下（線より上）
+    expect(cursor).to_have_count(0)
+    page.mouse.move(x, plot["y"] + plot["height"] - 3)
+    expect(cursor).to_have_count(1)
+    page.get_by_role("main").evaluate("m => { m.scrollBy(0, 1); window.scrollBy(0, 1); }")
+    expect(cursor).to_have_count(0)
+    page.mouse.move(x + 1, plot["y"] + plot["height"] - 3)
+    expect(cursor).to_have_count(1)
     # 上のカードで外したサイトは、チャネルの表の列と合計から外れる（2026-11-30 利用者の依頼）
     expect(channels.get_by_role("columnheader", name="デモサイト A")).to_be_visible()
     _site_card(page, "デモサイト A").click()
@@ -238,6 +268,35 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     nav.get_by_role("link", name="GA4").click()
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
     assert main.evaluate("m => m.scrollTop") == 0
+
+    # 国・イベントの表は、名前の列を中身の幅にし、数の列（初めの1つ）が画面に入る（2026-12-06 利用者の報告。ページの表と
+    # 同じ幅にしていて、名前の列が広がり、数の列が画面の外に出ていた）
+    _idle(page)
+    for title, value in (("国", "セッション"), ("イベント", "回数")):
+        section = page.locator("section").filter(has=page.get_by_role("heading", name=title, exact=True))
+        head = section.get_by_role("columnheader", name=value).bounding_box()
+        assert head is not None and head["x"] + head["width"] <= 390, title
+
+    # 表の行を押して開く中身は、スマホでは画面の下に付け、上に暗い所を残す（押すと閉じる）。スクロールしても × は消えず、
+    # 下の端の「閉じる」でも閉じる（2026-12-06 利用者の報告。ダイアログ全体がスクロールして × が流れ、外も押せなかった）
+    channels = page.locator("section").filter(has=page.get_by_role("heading", name="チャネル", exact=True))
+    channels.locator("tbody tr").first.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="ランディングページ")).to_be_visible(timeout=20_000)
+    dialog.evaluate("d => Promise.all(d.getAnimations().map(a => a.finished))")  # 開く動きが終わってから測る
+    sheet = dialog.bounding_box()
+    assert sheet is not None and sheet["y"] >= 700 * 0.1 - 1 and sheet["y"] + sheet["height"] == 700
+    close = dialog.get_by_role("button", name="Close")
+    before = close.bounding_box()
+    body = dialog.locator(".overflow-y-auto").first
+    body.evaluate("b => b.scrollBy(0, 2000)")
+    assert body.evaluate("b => b.scrollTop") > 0 and close.bounding_box() == before
+    dialog.get_by_role("button", name="閉じる", exact=True).click()
+    expect(dialog).to_be_hidden()
+    channels.locator("tbody tr").first.click()
+    expect(dialog.get_by_role("heading", name="ランディングページ")).to_be_visible(timeout=20_000)
+    page.mouse.click(195, 30)
+    expect(dialog).to_be_hidden()
 
 
 def test_policy_pages(page: Page, base_url: str) -> None:

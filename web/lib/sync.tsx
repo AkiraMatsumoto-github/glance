@@ -12,12 +12,13 @@ const POLL_MS = 3_000;
 
 type SyncState = {
   running: SyncSource[]; // 取り込みが動いているソース
-  finished: Record<SyncSource, number>; // ソースごとの、取り込みが終わった回数。画面は、増えたら数字を読み直す
+  finished: Record<SyncSource, number>; // ソースごとの、取り込みが終わった回数（画面を開いてから）。画面は、増えたら数字を読み直す
   request: () => void; // 取り込みを頼む（画面を移ったときと同じ。1日1回・10分の決まりで、まだのものだけ）
   refresh: (sources: SyncSource[]) => void; // 「更新」を押したとき。そのソースの、取り終えていない紐づけ（失敗したままのものなど）を取る
 };
 
 const NONE: Record<SyncSource, number> = { gsc: 0, bing: 0, cloudflare: 0, ga4: 0 };
+const SOURCES = Object.keys(NONE) as SyncSource[];
 
 // ログイン後の画面の外（デモ）では、いつも「動いていない」。頼んでも何もしない
 const SyncContext = createContext<SyncState>({ running: [], finished: NONE, request: () => undefined, refresh: () => undefined });
@@ -25,6 +26,8 @@ const SyncContext = createContext<SyncState>({ running: [], finished: NONE, requ
 // 画面を開いたときの取り込み（docs/01_design/screen_design.md §1）。ログイン後の画面を開くたびに API に頼む。
 // まだ取っていない紐づけがあれば、API が裏で取り込む（Search Console・Bing・GA4 は紐づけごとに1日1回、
 // Cloudflare は前に取ってから10分たっていれば）。取り込み中なら、終わるまで様子を聞く。
+// 数字を読み直すのは、API が返すソースごとの「終わった回数」が変わったとき（GA4 の「更新」は、今日を取り終えた所と、続けて
+// 昨日を取り終えた所で1回ずつ変わる。今日の数字を、昨日を取り終えるまで待たせないため。2026-12-06 利用者の決定）。
 // 様子はソースごとに持つ（SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare、GA4 の画面は GA4 だけを見る）。
 // 「更新」を押したときは、その画面のソースの、取り終えていない紐づけを取る（2026-11-30 利用者の決定。失敗した後に直しても、
 // 10分・翌日まで取り直さなかった）。取り終えていれば、同じ数を取り直さない
@@ -32,18 +35,22 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [running, setRunning] = useState<SyncSource[]>([]);
   const [finished, setFinished] = useState(NONE);
-  const current = useRef<SyncSource[]>([]);
+  // API が前に返した、ソースごとの終わった回数。初めの応答は、数え始めにする（読み直さない）
+  const seen = useRef<Record<SyncSource, number> | null>(null);
   // 送った順の番号と、合わせた応答の番号。後から届いた古い応答で上書きしない（POST と GET が行き違ったときなど）
   const sent = useRef(0);
   const applied = useRef(0);
 
-  // API が返した「いま動いているソース」に合わせる。前に動いていて、もう動いていないソースは、終わった回数を増やす
-  const update = useCallback((id: number, next: SyncSource[]) => {
+  // API が返した様子に合わせる。終わった回数が前の応答から変わったソースは、こちらの終わった回数を増やす
+  // （API を再起動すると0に戻るので、増えたときに限らない）
+  const update = useCallback((id: number, status: SyncStatus) => {
     if (id < applied.current) return;
     applied.current = id;
-    const done = current.current.filter((s) => !next.includes(s));
-    current.current = next;
-    setRunning(next);
+    setRunning(status.running);
+    const before = seen.current;
+    seen.current = status.finished;
+    if (before === null) return;
+    const done = SOURCES.filter((s) => status.finished[s] !== before[s]);
     if (done.length > 0) {
       setFinished((prev) => {
         const counts = { ...prev };
@@ -53,12 +60,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // 取り込みを頼む・様子を聞く。応答の「いま動いているソース」に合わせる
+  // 取り込みを頼む・様子を聞く。応答の様子に合わせる
   const call = useCallback(
     (path: string, init: Parameters<typeof api>[1]) => {
       const id = ++sent.current;
       api<SyncStatus>(path, init).then(
-        (status) => update(id, status.running),
+        (status) => update(id, status),
         () => undefined, // 頼めなくても、画面はそのまま使える（前に取り込んだ数字を出す）
       );
     },

@@ -594,16 +594,16 @@ async def test_open_syncs_once_a_day(app: FastAPI, logged_in: AsyncClient, datab
     site = await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     response = await logged_in.post("/api/sync", json={})
     # サイトを追加すると GA4 も紐づく（サイトは GA4 のプロパティから作る）
-    assert response.status_code == 200 and response.json() == {"running": ["gsc", "ga4"]}
+    assert response.status_code == 200 and response.json()["running"] == ["gsc", "ga4"]
     await app.state.auto_sync.wait()
-    assert (await logged_in.get("/api/sync")).json() == {"running": []}
+    assert (await logged_in.get("/api/sync")).json()["running"] == []
     first = _synced(database_url)
     assert set(first) == {"gsc", "ga4"}
     assert db_query(database_url, "SELECT count(*) > 0 FROM gsc_site") == [(True,)]
     assert db_query(database_url, "SELECT count(*) > 0 FROM ga4_totals") == [(True,)]
 
     # 同じ日に開き直しても、取り直さない
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == []
     await app.state.auto_sync.wait()
     assert _synced(database_url) == first
 
@@ -611,7 +611,7 @@ async def test_open_syncs_once_a_day(app: FastAPI, logged_in: AsyncClient, datab
     key = (await logged_in.post("/api/bing/keys", json={"name": "k", "secret": "good-key-1234"})).json()
     linked = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": key["id"], "site_url": "https://www.logishift.example/"})
     assert linked.status_code == 204
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["bing"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["bing"]
     await app.state.auto_sync.wait()
     after = _synced(database_url)
     assert after["gsc"] == first["gsc"] and after["bing"] > 0
@@ -621,10 +621,10 @@ async def test_open_counts_failures_as_done(app: FastAPI, logged_in: AsyncClient
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
     # 紐づけた人がいない（失敗する）紐づけも、その日は取り直さない（同じ失敗で何度も呼ばない）
     db_query(database_url, "UPDATE connections SET user_id = NULL WHERE source = 'gsc'")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "ga4"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["gsc", "ga4"]
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT bool_and(NOT ok) FROM sync_runs WHERE source = 'gsc'") == [(True,)]
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == []
 
 
 async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
@@ -636,13 +636,13 @@ async def test_refresh_retries_failed_search_console(app: FastAPI, logged_in: As
     await app.state.auto_sync.wait()
     db_query(database_url, "UPDATE connections SET user_id = %s WHERE source = 'gsc'", (user_id,))
     refresh = {"sources": ["gsc", "bing"]}
-    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": ["gsc"]}
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json()["running"] == ["gsc"]
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT bool_or(ok) FROM sync_runs WHERE source = 'gsc'") == [(True,)]
-    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": []}
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json()["running"] == []
     # 成功してから1時間たてば、「更新」で取り直す（直近の数字や新しい日が、1日の中でも入るため）
     db_query(database_url, "UPDATE sync_runs SET started_at = started_at - interval '61 minutes'")
-    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json() == {"running": ["gsc"]}
+    assert (await logged_in.post("/api/sync/refresh", json=refresh)).json()["running"] == ["gsc"]
     await app.state.auto_sync.wait()
 
 async def test_refresh_always_fetches_ga4(app: FastAPI, logged_in: AsyncClient) -> None:
@@ -651,7 +651,7 @@ async def test_refresh_always_fetches_ga4(app: FastAPI, logged_in: AsyncClient) 
     await logged_in.post("/api/sync", json={})
     await app.state.auto_sync.wait()
     for _ in range(2):
-        assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).json() == {"running": ["ga4"]}
+        assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).json()["running"] == ["ga4"]
         await app.state.auto_sync.wait()
 
 
@@ -669,9 +669,9 @@ async def test_open_syncs_only_own_sites(app: FastAPI, logged_in: AsyncClient, d
         (other_site,),
     )
     # 自分のサイトに紐づけが無ければ、何も始めない
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": []}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == []
     await add_site(logged_in, "900000001", "sc-domain:logishift.example")
-    assert (await logged_in.post("/api/sync", json={})).json() == {"running": ["gsc", "ga4"]}
+    assert (await logged_in.post("/api/sync", json={})).json()["running"] == ["gsc", "ga4"]
     await app.state.auto_sync.wait()
     assert db_query(database_url, "SELECT count(*) FROM sync_runs WHERE site_id = %s", (other_site,)) == [(0,)]
     assert _synced(database_url)["gsc"] > 0

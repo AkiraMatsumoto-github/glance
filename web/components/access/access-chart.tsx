@@ -54,7 +54,6 @@ export function AccessChart({
       value={(p) => accessValue(p, metric)}
       total={(points) => accessValue(addAccess(points), metric)}
       chart={{
-        title: metric === "requests" ? "リクエスト" : ACCESS_METRIC_LABELS[metric],
         format: formatNumber,
         axisFormat: formatCompact,
         tickFormat: tick,

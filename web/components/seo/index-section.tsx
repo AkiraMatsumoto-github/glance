@@ -68,8 +68,6 @@ export function IndexSection({
     }
     return row;
   });
-  // ホバーのカードの見出し
-  const chartTitle = engine === "google" ? "検索に出たページ数" : CRAWL_LABELS[crawlMetric];
 
   return (
     <section className="rounded-xl border bg-surface">
@@ -165,7 +163,6 @@ export function IndexSection({
             <DateLineChart
               rows={rows}
               series={sites.map((s) => ({ key: `s${s.site_id}`, name: s.name, color: colors.get(s.site_id) }))}
-              title={chartTitle}
               format={formatNumber}
               axisFormat={formatCompact}
             />

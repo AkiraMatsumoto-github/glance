@@ -2,9 +2,10 @@
 
 export type Me = { email: string };
 
-// 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の、取り込みが動いているソース
+// 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の、取り込みが動いているソースと、ソースごとの
+// 取り込みが終わった回数（API を起動してから。GA4 の「更新」は、今日を取り終えた所と昨日を取り終えた所で1回ずつ増える）
 export type SyncSource = "gsc" | "bing" | "cloudflare" | "ga4";
-export type SyncStatus = { running: SyncSource[] };
+export type SyncStatus = { running: SyncSource[]; finished: Record<SyncSource, number> };
 
 // Search Console・Bing・Cloudflare の紐づけ先と、Bing・Cloudflare で使うキー・トークン。紐づけていないものは null
 export type SiteLinks = {

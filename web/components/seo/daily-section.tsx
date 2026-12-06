@@ -55,7 +55,6 @@ export function DailySection({
       value={(d) => metricValue(d, chartMetric)}
       total={(days) => metricValue(addTotals(days), chartMetric)}
       chart={{
-        title: METRIC_LABELS[chartMetric],
         format: (v) => formatMetric(v, chartMetric),
         axisFormat: (v) => formatMetricAxis(v, chartMetric),
         // 掲載順位も、数字が小さいほど下に描く（縦軸を逆にしない。2026-11-27 利用者の決定）

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from glance.ga4_data import OTHER
 from glance.google.client import Ga4Match, Ga4Report, Ga4ReportRow
 from glance.google.fake import FakeGoogleClient
+from glance.jst import JST
 from glance.sync import ga4
 from glance.sync.common import months_ago
 from glance.sync.ga4 import DAILY_TABLES, HOURLY_TABLE, PAGES, TOTALS, fold_pages, merge_rows, top_pages
@@ -128,6 +129,53 @@ async def test_second_run_of_the_day_fetches_only_today(app: FastAPI, logged_in:
     later = date(2026, 11, 21)
     outcomes = await make_syncer(app, at_noon(later)).run({"ga4"})
     assert {o.start for o in outcomes} == {date(2026, 11, 17)}
+
+
+class HeldYesterday(FakeGoogleClient):
+    """hold を立てると、今日より前の日の GA4 を、gate が開くまで返さない（held は、そこで待ち始めたら立つ）。"""
+
+    def __init__(self) -> None:
+        super().__init__(latency=(0, 0))
+        self.hold = False
+        self.held = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def ga4_report(
+        self, property_id: str, day: date, dimensions: list[str], metrics: list[str], match: Ga4Match | None, offset: int, limit: int
+    ) -> Ga4Report:
+        if self.hold and day < datetime.now(JST).date():
+            self.held.set()
+            await self.gate.wait()
+        return await super().ga4_report(property_id, day, dimensions, metrics, match, offset, limit)
+
+
+@pytest.mark.parametrize("google", [HeldYesterday()])
+async def test_refresh_fetches_today_then_yesterday(
+    app: FastAPI, logged_in: AsyncClient, google: HeldYesterday, database_url: str
+) -> None:
+    # 「更新」は、今日を取り終えた所で終わった回数を増やし（画面が今日の数字を読み直す）、そのあと別の回で昨日を取り直す
+    # （昨日の数字も遅れて入るので、1日の初めの回だけでは、その日のうちは少ないまま残った。2026-12-06 利用者の決定）
+    await add_site(logged_in, "900000001")
+    await logged_in.post("/api/sync", json={})
+    await app.state.auto_sync.wait()
+    before = (await logged_in.get("/api/sync")).json()["finished"]["ga4"]
+    google.hold = True
+    assert (await logged_in.post("/api/sync/refresh", json={"sources": ["ga4"]})).json()["running"] == ["ga4"]
+    await asyncio.wait_for(google.held.wait(), timeout=5)
+    # 昨日を取っている間: 今日の分は取り終えて、終わった回数が1つ増えている（取り込み中のまま）
+    status = (await logged_in.get("/api/sync")).json()
+    assert status["running"] == ["ga4"] and status["finished"]["ga4"] == before + 1
+    google.gate.set()
+    await app.state.auto_sync.wait()
+    status = (await logged_in.get("/api/sync")).json()
+    assert status["running"] == [] and status["finished"]["ga4"] == before + 2
+    today = datetime.now(JST).date()
+    yesterday = today - timedelta(days=1)
+    for table in (TOTALS.name, HOURLY_TABLE):
+        runs = db_query(
+            database_url, "SELECT start_date, end_date, ok FROM sync_runs WHERE table_name = %s ORDER BY started_at", (table,)
+        )
+        assert runs[-2:] == [(today, today, True), (yesterday, yesterday, True)], table
 
 
 class InFlight(FakeGoogleClient):
