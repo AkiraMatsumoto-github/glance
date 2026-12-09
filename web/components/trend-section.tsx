@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 
 import { DialogBlock } from "@/components/data-dialog";
 import { COMPARE_OPACITY, type ChartProps, DateLineChart, siteRows, siteSeries } from "@/components/date-line-chart";
+import { PANEL } from "@/components/section";
 import { SeriesLegend } from "@/components/series-legend";
 import { SelectPrompt } from "@/components/site-selection";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -80,7 +81,7 @@ export function TrendSection<S extends Site, P>({
   const [overlay, setOverlay] = useState(false);
   const showCompare = hasCompare && overlay;
   return (
-    <section className="rounded-xl border bg-surface">
+    <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-base font-medium">{title}</h2>

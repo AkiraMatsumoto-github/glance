@@ -33,6 +33,15 @@ export function ChangeCell({ now, before, className }: { now: number; before: nu
   return <TableCell className={cn(NUM, "text-ink-2", className)}>{formatChangeValue(changeValue(now, before)) ?? "—"}</TableCell>;
 }
 
+// 表の幅（docs/01_design/screen_design.md §1「スマホ」。2026-12-09 利用者の決定）。PC は列の幅を決め（table-fixed と、表ごとの
+// 幅の下限）、名前の列が残りの幅を使う。スマホは列を中身の幅にし（表の幅の下限もやめる）、横にスクロールする量を減らす。
+// 初めはスマホでも PC と同じ幅（560〜960px）で、数の列が中身より広かった
+export const FIT_ON_PHONE = "max-sm:min-w-0 max-sm:table-auto";
+
+// 長い名前（タイトル・パス・クエリ・UA・投稿の本文など）のセル。スマホでは、中の各行（名前と、その下の小さな字）の幅を決めて
+// 省略する（列を中身の幅にすると、決めないと名前の長さまで広がる）
+export const NAME_CELL = "max-sm:*:max-w-44";
+
 // 表の代わりの文（行が無いとき）
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="px-4 py-6 text-ink-3">{children}</p>;

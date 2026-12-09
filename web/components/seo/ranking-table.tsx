@@ -2,17 +2,27 @@
 
 import { useState } from "react";
 
+import { PANEL } from "@/components/section";
 import { SelectPrompt } from "@/components/site-selection";
 import { SeriesLegend } from "@/components/series-legend";
 import { SiteName } from "@/components/site-name";
-import { CHANGE_SORT_TITLE, MAX_ROWS, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
+import {
+  CHANGE_SORT_TITLE,
+  FIT_ON_PHONE,
+  MAX_ROWS,
+  NAME_CELL,
+  type SortColumn,
+  SortHead,
+  siteOrder,
+  useSort,
+} from "@/components/table-parts";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
 import { formatChangeValue } from "@/lib/metrics";
 import { ctr, formatMetric } from "@/lib/seo-metrics";
 import type { SeoSite } from "@/lib/types";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // クエリ・ページの一覧（docs/01_design/screen_design.md §7）。選んだサイトをまとめて、クリックの多い順に20件。
 // 「もっと見る」で100件まで。見出しを押すと、その列で並べ替える（table-parts.tsx の useSort。2026-12-01 から。
@@ -87,7 +97,7 @@ export function RankingTable({
   const shown = rows.slice(0, expanded ? MAX_ROWS : LIMIT);
 
   return (
-    <section className="rounded-xl border bg-surface">
+    <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="text-base font-medium">{noun}</h2>
@@ -101,8 +111,8 @@ export function RankingTable({
         <p className="px-4 py-6 text-ink-3">この期間に表示された{noun}はありません。</p>
       ) : (
         <>
-          {/* スマホでは名前が潰れないよう、表を横にスクロールさせる */}
-          <Table className="min-w-[760px] table-fixed">
+          {/* スマホでは、列を中身の幅にし、名前は幅を決めて省略して、表を横にスクロールさせる */}
+          <Table className={cn("min-w-[760px] table-fixed", FIT_ON_PHONE)}>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
@@ -136,7 +146,7 @@ export function RankingTable({
                 <TableRow key={row.key}>
                   <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
                   {/* 長いものは省略し、ホバーで全文 */}
-                  <TableCell title={row.path ? `${row.name}\n${row.path}` : row.name}>
+                  <TableCell className={NAME_CELL} title={row.path ? `${row.name}\n${row.path}` : row.name}>
                     <div className="truncate">{row.name}</div>
                     {row.path && <div className="truncate text-xs text-ink-3">{row.path}</div>}
                   </TableCell>

@@ -11,6 +11,7 @@ import { EventBars } from "@/components/realtime/event-bars";
 import { MinuteChart } from "@/components/realtime/minute-chart";
 import { SiteCards } from "@/components/realtime/site-cards";
 import { TopPages } from "@/components/realtime/top-pages";
+import { PANEL } from "@/components/section";
 import { Segmented } from "@/components/segmented";
 import { SeriesLegend } from "@/components/series-legend";
 import { EmptySites, SelectPrompt, useSiteSelection } from "@/components/site-selection";
@@ -77,7 +78,7 @@ export function RealtimeView({ endpoint, paths }: { endpoint: string; paths: Ga4
               onToggleTotal={setShowTotal}
             />
 
-            <section className="rounded-xl border bg-surface">
+            <section className={PANEL}>
               <div className="border-b px-4 py-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-base font-medium">分ごとの推移</h2>
@@ -113,7 +114,7 @@ export function RealtimeView({ endpoint, paths }: { endpoint: string; paths: Ga4
               </>
             )}
 
-            <section className="rounded-xl border bg-surface">
+            <section className={PANEL}>
               <h2 className="border-b px-4 py-3 text-base font-medium">いま見られているページ（選んだサイトの PV の上位20）</h2>
               {selected.length > 0 ? <TopPages sites={selected} colors={colors} /> : <SelectPrompt />}
             </section>

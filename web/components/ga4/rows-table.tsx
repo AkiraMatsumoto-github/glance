@@ -11,6 +11,8 @@ import {
   ChangeCell,
   Count,
   Empty,
+  FIT_ON_PHONE,
+  NAME_CELL,
   type SortColumn,
   SortHead,
   siteOrder,
@@ -24,7 +26,7 @@ import { formatSeconds, secondsPerSession } from "@/lib/ga4-metrics";
 import { changeValue } from "@/lib/metrics";
 import { type Ga4Row, type Ga4RowKind, type Ga4Rows, OTHER_KEY } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // GA4 のページ・国・イベントの表（docs/01_design/screen_design.md §10）。上のカードで選んだサイトだけで作る（2026-12-01
 // 利用者の依頼。初めは表ごとに「全サイト」か1つのサイトを選んでいて、カードの選択と連動していなかった）。2つ以上選んでいれば
@@ -75,9 +77,9 @@ export function RowList({
   const text = KIND_TEXT[kind];
   // ランディングページ・国は、セッションのほかに PV と滞在時間を出す（2026-11-30 利用者の決定。初めはエンゲージ率とキーイベント）
   const withDetail = kind === "landing" || kind === "country";
-  // ページの表は、題が長いので表の幅を決め（狭い画面では横にスクロール）、名前の列で残りの幅を使って、長い題は省略する。
-  // 国・イベントは名前が短いので、表の幅を決めず、名前の列を中身の幅にする（2026-12-06 利用者の報告の対応。ページの表と
-  // 同じ幅にしていて、スマホでは名前の列が広がり、数の列が画面の外に押し出されていた）
+  // ページの表は、題が長いので、PC では表の幅を決め、名前の列で残りの幅を使って、長い題は省略する（スマホは、ほかの表と同じく
+  // 列を中身の幅にする。FIT_ON_PHONE）。国・イベントは名前が短いので、PC でも表の幅を決めず、名前の列を中身の幅にする
+  // （2026-12-06 利用者の報告の対応。ページの表と同じ幅にしていて、スマホでは名前の列が広がり、数の列が画面の外に押し出されていた）
   const pages = kind === "landing" || kind === "page";
   // 並べられる列は、出している列だけ（列を出さなくなったら、初めの並びに戻る）
   const columns: Record<string, SortColumn<Ga4Row>> = {
@@ -92,7 +94,7 @@ export function RowList({
   if (shown.length === 0) return <Empty>この期間の数字はありません。</Empty>;
   return (
     <>
-      <Table className={pages ? "min-w-[760px] table-fixed" : undefined}>
+      <Table className={pages ? cn("min-w-[760px] table-fixed", FIT_ON_PHONE) : undefined}>
         <TableHeader>
           <TableRow>
             <TableHead className="w-10 pl-4">#</TableHead>
@@ -138,7 +140,7 @@ export function RowList({
                   </TableCell>
                 )}
                 {/* 長いものは省略し、ホバーで全文 */}
-                <TableCell title={sub ? `${name}\n${sub}` : name}>
+                <TableCell className={NAME_CELL} title={sub ? `${name}\n${sub}` : name}>
                   <div className="truncate">{name}</div>
                   {sub && <div className="truncate text-xs text-ink-3">{sub}</div>}
                 </TableCell>

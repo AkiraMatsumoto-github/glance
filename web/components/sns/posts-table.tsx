@@ -6,7 +6,9 @@ import { SelectPrompt } from "@/components/site-selection";
 import {
   Count,
   Empty,
+  FIT_ON_PHONE,
   MAX_ROWS,
+  NAME_CELL,
   OPEN_ROW,
   OpenButton,
   type SortColumn,
@@ -19,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatShortMinute } from "@/lib/format";
 import { NETWORK_LABELS, firstLine } from "@/lib/sns-metrics";
 import type { SnsPost, SnsSite } from "@/lib/types";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // 投稿の一覧（docs/01_design/sns_design.md §3）。選んだサイトの投稿をまとめて、表示の多い順に20件。「もっと見る」で100件まで。
 // 見出しを押すと、その列で並べ替える（table-parts.tsx の useSort）。行のどこを押しても、投稿の中身（ダイアログ）を開く。
@@ -65,8 +67,8 @@ export function PostsTable({
         <Empty>この期間に送った投稿はありません。</Empty>
       ) : (
         <>
-          {/* スマホでは本文が潰れないよう、表を横にスクロールさせる */}
-          <Table className="min-w-[960px] table-fixed">
+          {/* スマホでは、列を中身の幅にし、本文は幅を決めて省略して、表を横にスクロールさせる */}
+          <Table className={cn("min-w-[960px] table-fixed", FIT_ON_PHONE)}>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
@@ -115,7 +117,7 @@ export function PostsTable({
                   )}
                   {showNetwork && <TableCell>{NETWORK_LABELS[row.network]}</TableCell>}
                   {/* 長いものは省略し、ホバーで全文 */}
-                  <TableCell title={row.text}>
+                  <TableCell className={NAME_CELL} title={row.text}>
                     <OpenButton>{firstLine(row)}</OpenButton>
                     {row.path && <div className="truncate text-xs text-ink-3">{row.path}</div>}
                   </TableCell>

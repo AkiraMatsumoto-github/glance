@@ -7,6 +7,8 @@ import { SiteName } from "@/components/site-name";
 import {
   CHANGE_SORT_TITLE,
   Empty,
+  FIT_ON_PHONE,
+  NAME_CELL,
   OPEN_ROW,
   OpenButton,
   type SortColumn,
@@ -73,7 +75,7 @@ export function SiteMatrix<R>({
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
     <>
-      <Table className="min-w-[960px] table-fixed">
+      <Table className={cn("min-w-[960px] table-fixed", FIT_ON_PHONE)}>
         <TableHeader>
           <TableRow>
             <TableHead className="w-10 pl-4">#</TableHead>
@@ -101,7 +103,7 @@ export function SiteMatrix<R>({
             return (
               <TableRow key={rowKey(row)} className={onOpen && OPEN_ROW} onClick={onOpen && (() => onOpen(row))}>
                 <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
-                <TableCell title={sub ? `${name}\n${sub}` : name}>
+                <TableCell className={NAME_CELL} title={sub ? `${name}\n${sub}` : name}>
                   {onOpen ? <OpenButton>{name}</OpenButton> : <div className="truncate font-medium">{name}</div>}
                   {sub && <div className="truncate text-xs text-ink-3">{sub}</div>}
                 </TableCell>

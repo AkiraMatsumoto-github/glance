@@ -1,11 +1,11 @@
 "use client";
 
 import { SiteName } from "@/components/site-name";
-import { type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
+import { FIT_ON_PHONE, NAME_CELL, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
 import type { OkSite, PageRow } from "@/lib/types";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 const LIMIT = 20;
 
@@ -33,8 +33,8 @@ export function TopPages({ sites, colors }: { sites: OkSite[]; colors: Map<numbe
     return <p className="px-4 py-6 text-ink-3">直近30分に見られたページはありません。</p>;
   }
   return (
-    // スマホではタイトルが潰れないよう、表を横にスクロールさせる
-    <Table className="min-w-[640px] table-fixed">
+    // スマホでは、列を中身の幅にし、タイトルは幅を決めて省略して、表を横にスクロールさせる
+    <Table className={cn("min-w-[640px] table-fixed", FIT_ON_PHONE)}>
       <TableHeader>
         <TableRow>
           <TableHead className="w-10 pl-4">#</TableHead>
@@ -57,8 +57,8 @@ export function TopPages({ sites, colors }: { sites: OkSite[]; colors: Map<numbe
           <TableRow key={`${row.site.site_id}-${row.title}`}>
             <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
             {/* タイトルは文字として出す。長いものは省略し、ホバーで全文 */}
-            <TableCell className="truncate" title={row.title}>
-              {row.title}
+            <TableCell className={NAME_CELL} title={row.title}>
+              <div className="truncate">{row.title}</div>
             </TableCell>
             <TableCell>
               <SiteName name={row.site.name} color={colors.get(row.site.site_id)} />

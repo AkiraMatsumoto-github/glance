@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { PANEL } from "@/components/section";
 import { formatNumber } from "@/lib/format";
 
 // 内訳の帯グラフ（100% の積み上げ）。サイトごとに1本並べ、区分の割合を比べる（design_guideline.md §5）。
@@ -118,7 +119,7 @@ export function ShareBars<S extends Site>({
   const [hover, setHover] = useState<Hover | null>(null);
 
   return (
-    <section className="rounded-xl border bg-surface">
+    <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <h2 className="text-base font-medium">{title}</h2>
         <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">

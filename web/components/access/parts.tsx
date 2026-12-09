@@ -1,6 +1,6 @@
 "use client";
 
-import { OPEN_ROW, OpenButton, type SortColumn, SortHead, useSort } from "@/components/table-parts";
+import { NAME_CELL, OPEN_ROW, OpenButton, type SortColumn, SortHead, useSort } from "@/components/table-parts";
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { ACTIONS, verifiedLabel } from "@/lib/access-metrics";
 import { formatNumber } from "@/lib/format";
@@ -12,7 +12,7 @@ import { NUM } from "@/lib/utils";
 // UA のセル（短い名前と、その下に UA の全体）。open なら名前を押せる（行を押すと中身を開く表）
 export function AgentCell({ name, userAgent, open = false }: { name: string; userAgent: string; open?: boolean }) {
   return (
-    <TableCell title={userAgent || "UA なし"}>
+    <TableCell className={NAME_CELL} title={userAgent || "UA なし"}>
       {open ? <OpenButton>{name}</OpenButton> : <div className="truncate font-medium">{name}</div>}
       <div className="truncate text-xs text-ink-3">{userAgent || "—"}</div>
     </TableCell>

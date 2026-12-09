@@ -356,6 +356,13 @@ def test_demo_screens(page: Page, base_url: str) -> None:
         head = section.get_by_role("columnheader", name=value).bounding_box()
         assert head is not None and head["x"] + head["width"] <= 390, title
 
+    # 表とグラフの節は、画面の端から端まで広げる。表は列を中身の幅にし、長い題の列だけ幅を決めて省略する（2026-12-09 利用者の
+    # 決定。初めは左右に余白と枠を取り、表も PC と同じ幅（760px）で、横にスクロールする量が多かった）
+    pages = page.locator("section").filter(has=page.get_by_role("heading", name="ページ", exact=True))
+    panel = pages.bounding_box()
+    assert panel is not None and panel["x"] == 0 and panel["width"] == 390
+    assert pages.locator("table").evaluate("t => t.scrollWidth") < 760
+
     # 表の行を押して開く中身は、スマホでは画面の下に付け、上に暗い所を残す（押すと閉じる）。スクロールしても × は消えず、
     # 下の端の「閉じる」でも閉じる（2026-12-06 利用者の報告。ダイアログ全体がスクロールして × が流れ、外も押せなかった）
     channels = page.locator("section").filter(has=page.get_by_role("heading", name="チャネル", exact=True))

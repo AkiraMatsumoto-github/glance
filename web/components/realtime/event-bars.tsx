@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { PANEL } from "@/components/section";
 import { SeriesLegend } from "@/components/series-legend";
 import { SiteName } from "@/components/site-name";
 import { formatNumber } from "@/lib/format";
@@ -103,7 +104,7 @@ export function EventBars({ sites, colors }: { sites: OkSite[]; colors: Map<numb
   const max = shown[0]?.total ?? 0;
 
   return (
-    <section className="rounded-xl border bg-surface">
+    <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <h2 className="text-base font-medium">イベント（回数の多い順）</h2>
         <SeriesLegend sites={sites} colors={colors} />

@@ -2,15 +2,16 @@
 
 import { useState } from "react";
 
+import { PANEL } from "@/components/section";
 import { Segmented } from "@/components/segmented";
 import { SiteName } from "@/components/site-name";
 import { SelectPrompt } from "@/components/site-selection";
-import { type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
+import { FIT_ON_PHONE, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
 import { DateLineChart, type DateRow } from "@/components/date-line-chart";
 import { Table, TableBody, TableCell, TableFooter, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCompact, formatDate, formatNumber, formatPercent } from "@/lib/format";
 import type { SeoEngine, SeoSite } from "@/lib/types";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // インデックス（docs/01_design/screen_design.md §7）。日ごとの推移のすぐ下に、Google と Bing で同じ形で出す。
 // サイトごとの表（サイトマップの URL・インデックス・割合）と、推移のグラフ。
@@ -70,7 +71,7 @@ export function IndexSection({
   });
 
   return (
-    <section className="rounded-xl border bg-surface">
+    <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <h2 className="text-base font-medium">インデックス</h2>
         <p className="mt-0.5 text-xs text-ink-3">
@@ -84,8 +85,8 @@ export function IndexSection({
         <SelectPrompt />
       ) : (
         <>
-          {/* サイトごとの数。スマホでは表を横にスクロールさせる */}
-          <Table className="min-w-[560px]">
+          {/* サイトごとの数。スマホでは、列を中身の幅にして横にスクロールさせる */}
+          <Table className={cn("min-w-[560px]", FIT_ON_PHONE)}>
             <TableHeader>
               <TableRow>
                 <SortHead column="site" sorter={sorter} className="pl-4">

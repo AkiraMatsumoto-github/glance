@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
+import { PANEL } from "@/components/section";
 import { LoginLink, LogoutButton, SignedInAs } from "@/components/sites/account";
 import { AddSiteDialog } from "@/components/sites/add-site-dialog";
 import { DeleteSiteDialog } from "@/components/sites/delete-site-dialog";
@@ -76,7 +77,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
 
         {error && <Notice>{error}</Notice>}
 
-        <div className="rounded-xl border bg-surface">
+        <div className={PANEL}>
           {sites === null ? (
             <p className="px-4 py-10 text-center text-ink-3">読み込み中…</p>
           ) : sites.length === 0 ? (
@@ -84,7 +85,8 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
               まだサイトがありません。「サイトを追加」から GA4 のプロパティを選んでください。
             </p>
           ) : (
-            // スマホでは名前の欄が潰れないよう、表に最小の幅を付けて横にスクロールさせる（ほかの表と同じ）
+            // スマホでは名前の欄が潰れないよう、表に最小の幅を付けて横にスクロールさせる（数字の表と違い、スマホでも列を中身の幅に
+            // しない。名前の入力の欄は、中身の幅を持たないため）
             <Table className="min-w-[1100px]">
               <TableHeader>
                 <TableRow>

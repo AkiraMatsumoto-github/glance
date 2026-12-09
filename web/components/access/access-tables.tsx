@@ -10,6 +10,8 @@ import {
   ChangeCell,
   Count,
   Empty,
+  FIT_ON_PHONE,
+  NAME_CELL,
   OPEN_ROW,
   OpenButton,
   type SortColumn,
@@ -21,7 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatNumber } from "@/lib/format";
 import { changeValue } from "@/lib/metrics";
 import type { AccessAgentRow, AccessItemKind, AccessPageRow } from "@/lib/types";
-import { NUM } from "@/lib/utils";
+import { NUM, cn } from "@/lib/utils";
 
 // アクセスの画面の、1つのサイトの表（docs/01_design/screen_design.md §9）。UA・ページ（IP は取らない）。
 // 怪しいかどうかは人が判断する（2026-11-29 利用者の決定）ので、印は付けず、並べ替えで目立たせるだけにする。
@@ -75,7 +77,7 @@ export function AgentTable({
         <Empty>この期間のリクエストはありません。</Empty>
       ) : (
         <>
-          <Table className="min-w-[860px] table-fixed">
+          <Table className={cn("min-w-[860px] table-fixed", FIT_ON_PHONE)}>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
@@ -148,7 +150,7 @@ export function PageTable({ rows, onOpen }: { rows: AccessPageRow[]; onOpen: (ki
         <Empty>この期間のリクエストはありません。</Empty>
       ) : (
         <>
-          <Table className="min-w-[640px] table-fixed">
+          <Table className={cn("min-w-[640px] table-fixed", FIT_ON_PHONE)}>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10 pl-4">#</TableHead>
@@ -170,7 +172,7 @@ export function PageTable({ rows, onOpen }: { rows: AccessPageRow[]; onOpen: (ki
               {shown.map((row, i) => (
                 <TableRow key={row.path} className={OPEN_ROW} onClick={() => onOpen("page", row.path)}>
                   <TableCell className="pl-4 text-ink-3 tabular-nums">{i + 1}</TableCell>
-                  <TableCell title={row.path}>
+                  <TableCell className={NAME_CELL} title={row.path}>
                     <OpenButton>{row.path}</OpenButton>
                   </TableCell>
                   <TableCell className={NUM}>{formatNumber(row.requests)}</TableCell>
