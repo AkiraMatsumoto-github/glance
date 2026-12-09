@@ -22,6 +22,18 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(page.get_by_text("デモサイト A").first).to_be_visible(timeout=20_000)
     _idle(page)
 
+    # メニューの「GA4」は、リアルタイムとレポートを持ち、固定バーの［リアルタイム｜レポート］で移る（sns_design.md §2。
+    # 2026-12-09 利用者の決定）。「GA4」を押すと、前に開いていた方を開く（初めはリアルタイム）
+    nav = page.get_by_role("navigation")
+    expect(nav.get_by_role("link")).to_have_count(5)
+    expect(nav.get_by_role("link", name="GA4")).to_have_attribute("href", "/demo")
+    page.get_by_role("button", name="レポート").click()
+    page.wait_for_url(f"{base_url}/demo/ga4")
+    expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("button", name="レポート")).to_have_attribute("aria-pressed", "true")
+    expect(nav.get_by_role("link", name="GA4")).to_have_attribute("href", "/demo/ga4")
+    _idle(page)
+
     page.get_by_role("navigation").get_by_role("link", name="SEO").click()
     expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
     _idle(page)
@@ -81,8 +93,10 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
     expect(page.get_by_role("button", name="curl/8.5.0")).to_be_visible(timeout=20_000)
 
-    # GA4: 全サイトの様子（カード・推移・チャネル・内訳）と、ページ・国・イベントの表（国とイベントは別々の表）
+    # GA4: 全サイトの様子（カード・推移・チャネル・内訳）と、ページ・国・イベントの表（国とイベントは別々の表）。
+    # 前に開いていたレポートが開く
     page.get_by_role("navigation").get_by_role("link", name="GA4").click()
+    page.wait_for_url(f"{base_url}/demo/ga4")
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
     _idle(page)
     headings = page.get_by_role("heading", level=2).all_inner_texts()
@@ -230,6 +244,19 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     page.keyboard.press("Escape")
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
 
+    # リアルタイムに戻すと、メニューの「GA4」もリアルタイムを開く（読み込み直しても覚えている）。レポートに戻しておく
+    page.get_by_role("button", name="リアルタイム").click()
+    page.wait_for_url(f"{base_url}/demo")
+    expect(page.get_by_role("heading", name="分ごとの推移")).to_be_visible(timeout=20_000)
+    page.reload()
+    nav.get_by_role("link", name="SEO").click()
+    expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
+    nav.get_by_role("link", name="GA4").click()
+    page.wait_for_url(f"{base_url}/demo")
+    expect(page.get_by_role("heading", name="分ごとの推移")).to_be_visible(timeout=20_000)
+    page.get_by_role("button", name="レポート").click()
+    page.wait_for_url(f"{base_url}/demo/ga4")
+
     # SNS（Buffer の投稿。sns_design.md §3）: カード・推移・投稿の表と、投稿を押したときの中身
     page.get_by_role("navigation").get_by_role("link", name="SNS").click()
     expect(page.get_by_role("heading", name="投稿")).to_be_visible(timeout=20_000)
@@ -306,6 +333,20 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     nav.get_by_role("link", name="GA4").click()
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
     assert main.evaluate("m => m.scrollTop") == 0
+
+    # GA4 のレポートの固定バーも、1行目が［リアルタイム｜レポート］、2行目が期間の操作と「更新」。［リアルタイム｜レポート］は
+    # ［Google｜Bing］より幅が要るので、540px でも2行に分け、期間と「更新」を同じ行に置く（2026-12-09。初めは 512px で分けていて、
+    # 512〜550px ほどで「更新」だけが2行目に落ちた）
+    _idle(page)
+    for width in (390, 540):
+        page.set_viewport_size({"width": width, "height": 700})
+        switch = page.get_by_role("button", name="レポート").bounding_box()
+        period = page.get_by_label("期間", exact=True).bounding_box()
+        refresh = page.get_by_role("button", name="更新").bounding_box()
+        assert switch is not None and period is not None and refresh is not None
+        assert switch["y"] + switch["height"] < period["y"], width
+        assert abs((period["y"] + period["height"] / 2) - (refresh["y"] + refresh["height"] / 2)) < 4, width
+    page.set_viewport_size({"width": 390, "height": 700})
 
     # 国・イベントの表は、名前の列を中身の幅にし、数の列（初めの1つ）が画面に入る（2026-12-06 利用者の報告。ページの表と
     # 同じ幅にしていて、名前の列が広がり、数の列が画面の外に出ていた）

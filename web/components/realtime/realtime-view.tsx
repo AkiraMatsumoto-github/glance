@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 
+import { type Ga4Paths, Ga4Switch } from "@/components/ga4-switch";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
-import { PageBar, PageBody } from "@/components/page-bar";
+import { BarLeading, PageBar, PageBody } from "@/components/page-bar";
 import { CountryBars, DeviceBars } from "@/components/realtime/breakdowns";
 import { EventBars } from "@/components/realtime/event-bars";
 import { MinuteChart } from "@/components/realtime/minute-chart";
@@ -22,8 +23,8 @@ import { useCachedData } from "@/lib/use-data";
 const lastResults = new Map<string, Realtime>();
 
 // リアルタイムの画面の中身（docs/01_design/screen_design.md §3）。開いたときと「更新」を押したときだけ取る。
-// 本物（/api/realtime）とデモ（/api/demo/realtime）で共通にし、取り元だけを変える
-export function RealtimeView({ endpoint }: { endpoint: string }) {
+// 本物（/api/realtime）とデモ（/api/demo/realtime）で共通にし、取り元と、GA4 のレポートへの道（paths）だけを変える
+export function RealtimeView({ endpoint, paths }: { endpoint: string; paths: Ga4Paths }) {
   const { data, error, loading, reload } = useCachedData<Realtime>(endpoint, lastResults);
   const [metric, setMetric] = useState<Metric>("page_views");
   const { colors, unselected, toggle, showTotal, setShowTotal } = useSiteSelection(data?.sites);
@@ -34,9 +35,12 @@ export function RealtimeView({ endpoint }: { endpoint: string }) {
   return (
     <>
       {/* 「更新」は固定バーに置き、スクロールしても常に出す（screen_design.md §1・§3）。
-          左は数字の期間（SEO の画面の期間と同じ位置）、右はいつ取ったかと「更新」 */}
+          左は GA4 の［リアルタイム｜レポート］（レポートの画面と同じ位置）と数字の期間、右はいつ取ったかと「更新」 */}
       <PageBar>
         <div className="flex flex-wrap items-center gap-3">
+          <BarLeading>
+            <Ga4Switch value="realtime" paths={paths} />
+          </BarLeading>
           <span className="text-ink-2">直近30分</span>
           <div className="ml-auto flex items-center gap-3 text-ink-3">
             {data && <span>{formatTime(data.fetched_at)} に取得</span>}

@@ -8,13 +8,15 @@ import {
   dateParams,
   readDateFilter,
 } from "@/components/date-period-bar";
+import { type Ga4Paths, Ga4Switch } from "@/components/ga4-switch";
 import { FilterSelect } from "@/components/period-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { languageOptions } from "@/lib/ga4-metrics";
 import { storedFlag, storedText } from "@/lib/stored";
 import type { Ga4, Ga4Language, Ga4PeriodName } from "@/lib/types";
 
-// GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。期間・比べる・「更新」は SEO と共通の DatePeriodBar。
+// GA4 の画面の固定バーの中身（docs/01_design/screen_design.md §1・§10）。左端にリアルタイムの画面との切り替え
+// （SEO の Google/Bing と同じ位置）、期間・比べる・「更新」は SEO と共通の DatePeriodBar。
 // 言語と「ランディングページなしを除く」は、フィルターの中に比べる期間と並べる（2026-12-03 利用者の決定）。
 // 画面全体（カード・推移・チャネル・内訳・表）に効く
 
@@ -62,6 +64,7 @@ export function Ga4Bar({
   loading,
   syncing,
   onReload,
+  paths,
 }: {
   filter: Ga4Filter;
   onChange: (next: Partial<Ga4Filter>) => void;
@@ -69,6 +72,7 @@ export function Ga4Bar({
   loading: boolean;
   syncing: boolean; // GA4 の取り込みが動いているか（デモでは出さない）
   onReload: () => void;
+  paths: Ga4Paths;
 }) {
   // 選んでいる言語が、いまの期間に来た言語に無くても選択肢に残す（数字は 0 になる）
   const options = languageOptions(data?.languages ?? []);
@@ -82,6 +86,7 @@ export function Ga4Bar({
       loading={loading}
       syncing={syncing}
       onReload={onReload}
+      leading={<Ga4Switch value="report" paths={paths} />}
       filters={
         <>
           <FilterSelect label="言語" value={filter.language} options={options} onChange={(language) => onChange({ language })} />

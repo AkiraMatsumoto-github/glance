@@ -21,6 +21,16 @@ export function PageBody({ children }: { children: ReactNode }) {
   return <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 max-sm:flex-1 sm:px-6">{children}</div>;
 }
 
+// 固定バーの左端に置く、画面ごとの操作（SEO の［Google｜Bing］、GA4 の［リアルタイム｜レポート］）。先頭に置くと1行に
+// 入りきらない幅（560px 未満）では、行の幅いっぱいを取らせて1行目に置き、ほかの操作を2行目にする（2026-12-03 利用者の決定。
+// period-bar.tsx）。それより広ければ左端に並べる。
+// 境目は、いちばん幅の要る GA4 のレポートに合わせる（期間の操作と「更新」と並べて1行に要るのは、7日間で約530px。日付の長い
+// 期間はもう少し要る）。初めは Google/Bing に合わせて 512px（1行に要るのは約490px）にしていて、［リアルタイム｜レポート］を
+// 足すと 512〜550px ほどで「更新」だけが2行目に落ちた（2026-12-09）
+export function BarLeading({ children }: { children: ReactNode }) {
+  return <div className="flex max-[35rem]:basis-full">{children}</div>;
+}
+
 // 固定バー・フィルターの選択と日付の入力の見た目
 export const CONTROL = "h-8 rounded-md border bg-surface px-2 text-sm text-ink";
 

@@ -4,7 +4,7 @@ import { Popover } from "@base-ui/react/popover";
 import { CalendarDays, ChevronLeft, ChevronRight, Funnel, LoaderCircle, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { LabeledSelect, Select } from "@/components/page-bar";
+import { BarLeading, LabeledSelect, Select } from "@/components/page-bar";
 import { Button } from "@/components/ui/button";
 import { useStored } from "@/lib/stored";
 import type { CompareName } from "@/lib/types";
@@ -13,13 +13,12 @@ import type { CompareName } from "@/lib/types";
 // （2026-12-03 利用者の決定）、カレンダーの印つきの期間の選択、‹ ›（期間を長さずつ前後に動かす）とその間の期間の日付、
 // フィルターの印を並べ、右端に「更新」。いつまでのデータか・比べる期間の日付・日数は出さない。
 // フィルターの印を押すと、比べる期間と、画面ごとの絞り込み（filters。GA4 の言語・ランディングページなしを除く、SNS のすべて・X・Threads）を出す。
-// 画面ごとの操作は、左端（leading。SEO の Google/Bing）に置く。
+// 画面ごとの操作は、左端（leading。SEO の Google/Bing、GA4 のリアルタイム/レポート）に置く。
 // 入りきらないときは折り返す。PC は期間の操作をまとめて詰め、スマホは1つずつ折り返す（‹ 日付 › はまとめて）。
 // スマホは、期間の操作と「更新」を1行に収める（2026-12-03 利用者の決定）。そのため、カレンダーの印を出さず、「更新」は ↻ の印
-// だけ、取り込み中は回る印だけにする。画面ごとの操作（SEO の Google/Bing）は、先頭に置くと1行に入りきらない幅（512px 未満。
-// Google/Bing を先頭にして1行に要るのは約490px）では、行の幅いっぱいを取らせて1行目に置き、期間の操作と「更新」を2行目
-// （固定バーは画面の下なので、下のメニューのすぐ上）にする（2026-12-03 利用者の決定。初めは Google/Bing を2行目にしていた）。
-// それより広ければ左端に並べる
+// だけ、取り込み中は回る印だけにする。画面ごとの操作は、先頭に置くと1行に入りきらない幅では1行目に置き、期間の操作と「更新」を
+// 2行目（固定バーは画面の下なので、下のメニューのすぐ上）にする（2026-12-03 利用者の決定。初めは Google/Bing を2行目にしていた。
+// 境目の幅は page-bar.tsx の BarLeading）。それより広ければ左端に並べる
 
 type Choice<T extends string> = { value: T; label: string };
 
@@ -76,7 +75,7 @@ export function PeriodBar<P extends string, C extends CompareName>({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-x-5">
-      {leading && <div className="flex max-[32rem]:basis-full">{leading}</div>}
+      {leading && <BarLeading>{leading}</BarLeading>}
       <div className="flex items-center gap-x-1.5 max-sm:contents">
         <LabeledSelect
           label="期間"

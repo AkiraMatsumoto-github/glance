@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 
+import { NAV } from "@/components/app-header";
 import { Notice } from "@/components/notice";
 import { PolicyLinks } from "@/components/policy";
 import { buttonVariants } from "@/components/ui/button";
@@ -45,12 +46,15 @@ export default function LoginPage() {
           <Suspense>
             <LoginForm />
           </Suspense>
-          {/* ログインしない人も、ダミーの数字で画面を試せる（docs/01_design/screen_design.md §6） */}
+          {/* ログインしない人も、ダミーの数字で画面を試せる（docs/01_design/screen_design.md §2・§6）。見られる画面の名前は、
+              メニューの名前から作る（書き写すと、メニューに足した画面が抜ける） */}
           <div className="w-full border-t pt-5">
             <Link href="/demo" className={buttonVariants({ variant: "outline", size: "lg", className: "w-full" })}>
               ログインせずにデモを見る
             </Link>
-            <p className="mt-2 text-xs text-ink-3">ダミーの数字で、リアルタイム・SEO・設定の画面を見られます。</p>
+            <p className="mt-2 text-xs text-ink-3">
+              ダミーの数字で、{NAV.map((item) => item.label).join("・")}の画面を見られます。
+            </p>
           </div>
         </CardContent>
       </Card>
