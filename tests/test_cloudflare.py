@@ -118,7 +118,8 @@ async def test_cloudflare_tokens(logged_in: AsyncClient, database_url: str) -> N
     assert rekeyed.json()["last4"] == "wxyz"
 
     zones = await logged_in.get(f"/api/cloudflare/tokens/{token['id']}/zones")
-    assert zones.json() == [f"demo-{c}.example" for c in "abcde"]
+    # 紐づけ先は値と、画面に出す名前の組（Cloudflare はどちらもドメイン）
+    assert zones.json() == [{"value": f"demo-{c}.example", "label": f"demo-{c}.example"} for c in "abcde"]
 
     # ほかの顧客のトークンは、無いのと同じ
     db_query(database_url, "UPDATE cloudflare_tokens SET tenant_id = %s", (other_tenant(database_url),))

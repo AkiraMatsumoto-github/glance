@@ -1,5 +1,7 @@
 """画面の主な流れを、ブラウザで確かめる（GLANCE_E2E=1 のときだけ。tests/e2e/conftest.py）。"""
 
+import re
+
 from playwright.sync_api import Locator, Page, expect
 
 
@@ -228,6 +230,34 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     page.keyboard.press("Escape")
     expect(page.get_by_role("heading", name="推移", exact=True)).to_be_visible(timeout=20_000)
 
+    # SNS（Buffer の投稿。sns_design.md §3）: カード・推移・投稿の表と、投稿を押したときの中身
+    page.get_by_role("navigation").get_by_role("link", name="SNS").click()
+    expect(page.get_by_role("heading", name="投稿")).to_be_visible(timeout=20_000)
+    _idle(page)
+    assert page.get_by_role("heading", level=2).all_inner_texts() == ["推移", "投稿"]
+    posts = page.locator("section").filter(has=page.get_by_role("heading", name="投稿"))
+    expect(posts.get_by_role("columnheader", name="SNS")).to_be_visible()
+    # フィルターの SNS で Threads を選ぶと、SNS の列を出さない。X だけのサイト（デモサイト C）も、0 のまま出す
+    page.get_by_role("button", name="フィルター").click()
+    page.get_by_label("SNS", exact=True).select_option("threads")
+    page.keyboard.press("Escape")
+    _idle(page)
+    expect(_site_card(page, "デモサイト C")).to_have_count(1)
+    expect(posts.get_by_role("columnheader", name="SNS")).to_have_count(0)
+    # 行を押すと中身。同じ記事を、もう片方の SNS に送った投稿に移れる
+    posts.get_by_role("row").nth(1).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="記事への流入（日ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_role("heading", name="同じ記事の X の投稿")).to_be_visible()
+    dialog.get_by_role("button").filter(has_text="表示").click()
+    expect(dialog.get_by_role("heading", name="同じ記事の Threads の投稿")).to_be_visible(timeout=20_000)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    page.get_by_role("button", name="フィルター").click()
+    page.get_by_label("SNS", exact=True).select_option("all")
+    page.keyboard.press("Escape")
+    _idle(page)
+
     # 設定は見るだけ（デモにはログアウトも無く、その所に「ログイン」がある。2026-12-03 利用者の決定）
     page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
     expect(page.get_by_label("デモサイト Aの名前")).to_be_visible(timeout=20_000)
@@ -243,6 +273,14 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(dialog.get_by_text("末尾 demo")).to_be_visible()
     assert dialog.get_by_role("button", name="保存", exact=True).is_disabled()
     page.keyboard.press("Escape")
+    # Buffer の列（SNS の画面）: キーと、そのキーで見られる組織が出る。D・E は「連携なし」
+    row.get_by_role("cell").nth(6).get_by_role("button", name="変更").click()
+    expect(dialog.get_by_text("Buffer を設定")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_label("デモサイト A の組織（X・Threads）")).to_be_checked()
+    assert dialog.get_by_role("button", name="保存", exact=True).is_disabled()
+    page.keyboard.press("Escape")
+    row_d = page.get_by_role("row").filter(has=page.get_by_label("デモサイト Dの名前"))
+    expect(row_d.get_by_role("cell").nth(6)).to_contain_text("連携なし")
 
     # スマホでは、ヘッダーを出さず、メニューを画面の下に印だけで並べ、固定バーはそのすぐ上に置く（2026-12-03 利用者の決定）。
     # 印を押すと画面を移る
@@ -385,3 +423,33 @@ def test_link_cloudflare_and_access(page: Page, base_url: str) -> None:
     page.get_by_role("navigation").get_by_role("link", name="設定", exact=True).click()
     page.get_by_role("button", name="ログアウト").click()
     page.wait_for_url(f"{base_url}/login")
+
+
+def test_link_buffer_and_sns(page: Page, base_url: str) -> None:
+    row = _login_and_add_site(page, base_url)
+
+    # Buffer: キーを入れて、組織を選ぶ（ダミーの Buffer。組織は名前と中の SNS で出る）
+    row.get_by_role("cell").nth(6).get_by_role("button", name="設定する").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text("Buffer を設定")).to_be_visible(timeout=20_000)
+    dialog.get_by_label("キーの名前").fill("テスト")
+    dialog.get_by_label("API キー").fill("good-buffer-key-0123456789")
+    dialog.get_by_role("button", name="キーを保存").click()
+    expect(dialog.get_by_text("末尾 6789")).to_be_visible(timeout=20_000)
+    dialog.get_by_label("LogiShift（X・Threads）").check()
+    dialog.get_by_role("button", name="保存", exact=True).click()
+    expect(dialog).to_be_hidden(timeout=20_000)
+    expect(row.get_by_role("cell").nth(6)).to_contain_text("連携あり")
+
+    # SNS: 画面を開くと裏で取り込み、終わると数字が出る。投稿の行を押すと、同じ記事のもう片方の SNS の投稿が出る
+    page.get_by_role("navigation").get_by_role("link", name="SNS").click()
+    expect(page.get_by_text("取り込み中…")).to_have_count(0, timeout=40_000)
+    _idle(page)
+    expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible(timeout=20_000)
+    posts = page.locator("section").filter(has=page.get_by_role("heading", name="投稿"))
+    posts.get_by_role("row").nth(1).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="記事への流入（日ごと）")).to_be_visible(timeout=20_000)
+    expect(dialog.get_by_role("heading", name=re.compile("^同じ記事の"))).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()

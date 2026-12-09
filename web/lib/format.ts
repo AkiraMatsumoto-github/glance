@@ -135,6 +135,28 @@ export function formatDaySlot(iso: string): string {
   return `${p.month}月${p.day}日（${p.weekday}）`;
 }
 
+// 分までの時刻（12月3日（水）9:02。SNS の投稿を送った時刻）
+const minuteFormat = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
+
+export function formatMinuteSlot(iso: string): string {
+  return `${formatDaySlot(iso)}${minuteFormat.format(new Date(iso))}`;
+}
+
+// 表の送信日時（12/03 09:02。SNS の投稿の表。2026-12-09 利用者の指定で、月・日・時・分を2桁ずつ）
+const shortMinuteFormat = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+export function formatShortMinute(iso: string): string {
+  const p = Object.fromEntries(shortMinuteFormat.formatToParts(new Date(iso)).map((part) => [part.type, part.value]));
+  return `${p.month}/${p.day} ${p.hour}:${p.minute}`;
+}
+
 // 国の名前（JP → 日本）。国のコードでないもの（(not set) など）は「不明」
 const regionNames = new Intl.DisplayNames(["ja"], { type: "region" });
 

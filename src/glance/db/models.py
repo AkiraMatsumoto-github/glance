@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     SmallInteger,
     String,
@@ -123,16 +124,36 @@ class CloudflareToken(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-Source = Literal["gsc", "bing", "cloudflare", "ga4"]  # 取り込むソース
+class BufferKey(Base):
+    """Buffer の API キー（SNS の画面。sns_design.md §4）。顧客ごとに複数持て、サイトごとにどれを使うか選ぶ。
+
+    個人用の API キー（Buffer の Settings → API で作る）。投稿の数字は、個人用のキーでしか読めない。
+    キーそのものは画面に出さず、名前と末尾4文字だけを出す。
+    """
+
+    __tablename__ = "buffer_keys"
+    __table_args__ = (UniqueConstraint("tenant_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    # Fernet で暗号化したもの。項目の名前は Bing のキーとそろえる（glance/keys.py）。DB の列は key_encrypted
+    secret_encrypted: Mapped[str] = mapped_column("key_encrypted", Text)
+    last4: Mapped[str] = mapped_column(String(4))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+Source = Literal["gsc", "bing", "cloudflare", "ga4", "buffer"]  # 取り込むソース
 
 
 class Connection(Base):
     """データ接続。ソースごとに1行で、この行があれば紐づけている。紐づけを外すと消す。
 
     target は紐づけ先（Search Console・Bing のサイトの URL、Cloudflare はドメイン（ゾーンの名前）、GA4 はプロパティ ID（サイトの
-    ga4_property_id と同じ。取得ログの紐づけ先とそろえるため。0007 までに作った GA4 の行は、0008 で埋めた））。
+    ga4_property_id と同じ。取得ログの紐づけ先とそろえるため。0007 までに作った GA4 の行は、0008 で埋めた）、Buffer は組織の ID）。
     Google（GA4・Search Console）は、どの利用者の更新トークンで API を呼ぶかを持つ。
-    Bing・Cloudflare は、どのキー・トークンで API を呼ぶかを持つ（使っているキー・トークンは消せない）。
+    Bing・Cloudflare・Buffer は、どのキー・トークンで API を呼ぶかを持つ（使っているキー・トークンは消せない）。
     """
 
     __tablename__ = "connections"
@@ -143,12 +164,13 @@ class Connection(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"))
-    source: Mapped[str] = mapped_column(String(16))  # ga4 / gsc / bing / cloudflare
+    source: Mapped[str] = mapped_column(String(16))  # ga4 / gsc / bing / cloudflare / buffer
     auth_method: Mapped[str] = mapped_column(String(16))  # google / api_key
     target: Mapped[str | None] = mapped_column(Text)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     bing_key_id: Mapped[int | None] = mapped_column(ForeignKey("bing_keys.id", ondelete="RESTRICT"))
     cloudflare_token_id: Mapped[int | None] = mapped_column(ForeignKey("cloudflare_tokens.id", ondelete="RESTRICT"))
+    buffer_key_id: Mapped[int | None] = mapped_column(ForeignKey("buffer_keys.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -167,7 +189,7 @@ class SyncRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
-    source: Mapped[str] = mapped_column(String(16))  # gsc / bing / cloudflare / ga4
+    source: Mapped[str] = mapped_column(String(16))  # gsc / bing / cloudflare / ga4 / buffer
     table_name: Mapped[str] = mapped_column(String(64))
     # 取った先（Search Console・Bing のサイトの URL）。紐づけ先を変えたら、前の先の数字を消して取り直すのに使う
     target: Mapped[str | None] = mapped_column(Text)
@@ -492,3 +514,34 @@ class RadarBot(Base):
     categories: Mapped[list] = mapped_column(JSONB)
     patterns: Mapped[list] = mapped_column(JSONB)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# --- SNS の画面（Buffer。sns_design.md §7、database_design.md §11） ------------------------------
+
+
+class BufferPost(Base):
+    """Buffer で送った投稿と、今の数字（投稿ごとに最新の値だけを持つ。取り込むたびに書き換える）。
+
+    取り込むのは X と Threads の投稿だけ。network は x / threads（Buffer の channelService の twitter / threads）。
+    views は X のインプレッションと Threads の閲覧数。clicks は X だけ、quotes は Threads だけ（もう片方は None）。
+    path と utm_source は、本文の中のサイトの URL から取り出したもの（記事への流入を GA4 で数えるのに使う。無ければ None）。
+    """
+
+    __tablename__ = "buffer_posts"
+    __table_args__ = (Index("ix_buffer_posts_site_sent", "site_id", "sent_at"),)
+
+    site_id: Mapped[int] = _site_fk()
+    post_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    channel_id: Mapped[str] = mapped_column(Text)
+    network: Mapped[str] = mapped_column(String(16))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    text: Mapped[str] = mapped_column(Text)
+    path: Mapped[str | None] = mapped_column(Text)
+    utm_source: Mapped[str | None] = mapped_column(Text)
+    external_link: Mapped[str | None] = mapped_column(Text)
+    views: Mapped[int] = mapped_column(Integer)
+    reactions: Mapped[int] = mapped_column(Integer)
+    comments: Mapped[int] = mapped_column(Integer)
+    reposts: Mapped[int] = mapped_column(Integer)
+    clicks: Mapped[int | None] = mapped_column(Integer)
+    quotes: Mapped[int | None] = mapped_column(Integer)

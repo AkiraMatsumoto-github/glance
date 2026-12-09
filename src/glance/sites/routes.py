@@ -1,6 +1,6 @@
 """サイト設定の API（technical_design.md §6・§6.4）と、デモ用の GET /api/demo/sites ほか。
 
-サイトは、ログイン中の利用者の顧客のものだけを扱う。Search Console・Bing・Cloudflare の紐づけは glance.sites.links。
+サイトは、ログイン中の利用者の顧客のものだけを扱う。Search Console・Bing・Cloudflare・Buffer の紐づけは glance.sites.links。
 """
 
 import asyncio
@@ -22,7 +22,7 @@ from glance.google.client import (
     ReauthRequired,
 )
 from glance.ids import IdPath
-from glance.keys import SavedKey
+from glance.keys import add_demo_key_routes
 from glance.sites import demo
 from glance.sites.common import tenant_site
 from glance.sites.gsc import ensure_gsc_site, match_gsc_site
@@ -39,7 +39,7 @@ SiteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 
 
 class SiteLinks(BaseModel):
-    """Search Console・Bing・Cloudflare の紐づけ先と、Bing・Cloudflare で使うキー。紐づけていないものは None。"""
+    """Search Console・Bing・Cloudflare・Buffer の紐づけ先と、Bing・Cloudflare・Buffer で使うキー。紐づけていないものは None。"""
 
     gsc_site_url: str | None
     bing_site_url: str | None
@@ -47,6 +47,9 @@ class SiteLinks(BaseModel):
     # Cloudflare（アクセスの画面。screen_design.md §9）。紐づけ先はドメイン（ゾーンの名前）
     cloudflare_zone: str | None
     cloudflare_token_id: int | None
+    # Buffer（SNS の画面。sns_design.md §4）。紐づけ先は組織の ID
+    buffer_organization: str | None
+    buffer_key_id: int | None
 
 
 class SiteOut(BaseModel):
@@ -99,15 +102,23 @@ async def _sites(db: Db, tenant_id: int) -> list[Site]:
 
 
 async def _links(db: Db, site_ids: list[int]) -> dict[int, SiteLinks]:
-    """サイトごとの Search Console・Bing・Cloudflare の紐づけ（接続設定の行から）。"""
+    """サイトごとの Search Console・Bing・Cloudflare・Buffer の紐づけ（接続設定の行から）。"""
     links = {
         site_id: SiteLinks(
-            gsc_site_url=None, bing_site_url=None, bing_key_id=None, cloudflare_zone=None, cloudflare_token_id=None
+            gsc_site_url=None,
+            bing_site_url=None,
+            bing_key_id=None,
+            cloudflare_zone=None,
+            cloudflare_token_id=None,
+            buffer_organization=None,
+            buffer_key_id=None,
         )
         for site_id in site_ids
     }
     rows = await db.scalars(
-        select(Connection).where(Connection.site_id.in_(site_ids), Connection.source.in_(["gsc", "bing", "cloudflare"]))
+        select(Connection).where(
+            Connection.site_id.in_(site_ids), Connection.source.in_(["gsc", "bing", "cloudflare", "buffer"])
+        )
     )
     for c in rows:
         if c.source == "gsc":
@@ -115,9 +126,12 @@ async def _links(db: Db, site_ids: list[int]) -> dict[int, SiteLinks]:
         elif c.source == "bing":
             links[c.site_id].bing_site_url = c.target
             links[c.site_id].bing_key_id = c.bing_key_id
-        else:
+        elif c.source == "cloudflare":
             links[c.site_id].cloudflare_zone = c.target
             links[c.site_id].cloudflare_token_id = c.cloudflare_token_id
+        else:
+            links[c.site_id].buffer_organization = c.target
+            links[c.site_id].buffer_key_id = c.buffer_key_id
     return links
 
 
@@ -226,7 +240,7 @@ async def create_site(body: SiteCreate, request: Request, db: Db, user: CurrentU
     if body.gsc_site_url is not None:
         await set_link(
             db, site.id, "gsc", body.gsc_site_url, auth_method="google", user_id=user.id, bing_key_id=None,
-            cloudflare_token_id=None,
+            cloudflare_token_id=None, buffer_key_id=None,
         )
     await db.commit()
     return _out(site, (await _links(db, [site.id]))[site.id])
@@ -275,23 +289,6 @@ async def demo_gsc_choice(site_id: int) -> GscChoiceOut:
     return GscChoiceOut.model_validate(demo.gsc_choice(site_id))
 
 
-@router.get("/demo/bing/keys")
-async def demo_bing_keys() -> list[SavedKey]:
-    return [SavedKey.model_validate(key) for key in demo.BING_KEYS]
-
-
-@router.get("/demo/bing/keys/{key_id}/sites")
-async def demo_bing_key_sites(key_id: int) -> list[str]:
-    return demo.BING_SITES
-
-
-@router.get("/demo/cloudflare/tokens")
-async def demo_cloudflare_tokens() -> list[SavedKey]:
-    # Cloudflare の API トークン（名前と末尾4文字だけ）
-    return [SavedKey.model_validate(token) for token in demo.CLOUDFLARE_TOKENS]
-
-
-@router.get("/demo/cloudflare/tokens/{token_id}/zones")
-async def demo_cloudflare_zones(token_id: int) -> list[str]:
-    # そのトークンで見られるドメイン（Cloudflare のゾーン）
-    return demo.CLOUDFLARE_ZONES
+add_demo_key_routes(router, "/demo/bing/keys", "sites", demo.BING_KEYS, demo.BING_TARGETS)
+add_demo_key_routes(router, "/demo/cloudflare/tokens", "zones", demo.CLOUDFLARE_TOKENS, demo.CLOUDFLARE_TARGETS)
+add_demo_key_routes(router, "/demo/buffer/keys", "organizations", demo.BUFFER_KEYS, demo.BUFFER_TARGETS)

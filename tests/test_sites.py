@@ -93,14 +93,23 @@ async def test_demo_sites_need_no_login_and_touch_no_data(client: AsyncClient, d
         assert site["links"]["gsc_site_url"] == gsc["current"] == gsc["suggested"]
         assert gsc["current"] in gsc["candidates"]
         bing = (await client.get(f"/api/demo/bing/keys/{site['links']['bing_key_id']}/sites")).json()
-        assert site["links"]["bing_site_url"] in bing
+        assert site["links"]["bing_site_url"] in [t["value"] for t in bing]
         # Cloudflare も紐づけ済み（アクセスの画面）。紐づけ先は、そのトークンで見られるドメインの中にある
         zones = (await client.get(f"/api/demo/cloudflare/tokens/{site['links']['cloudflare_token_id']}/zones")).json()
-        assert site["links"]["cloudflare_zone"] in zones
+        assert site["links"]["cloudflare_zone"] in [t["value"] for t in zones]
+    # Buffer（SNS の画面）は A〜C だけ紐づけ済み（SNS のデモと同じ）。紐づけ先は、そのキーで見られる組織の中にある
+    organizations = (await client.get("/api/demo/buffer/keys/1/organizations")).json()
+    values = [t["value"] for t in organizations]
+    buffer = [(s["name"], s["links"]["buffer_organization"] in values, s["links"]["buffer_key_id"]) for s in sites.json()]
+    assert buffer == [
+        ("デモサイト A", True, 1), ("デモサイト B", True, 1), ("デモサイト C", True, 1),
+        ("デモサイト D", False, None), ("デモサイト E", False, None),
+    ]
+    assert [set(k) for k in (await client.get("/api/demo/buffer/keys")).json()] == [{"id", "name", "last4"}]
     tokens = (await client.get("/api/demo/cloudflare/tokens")).json()
     assert [set(t) for t in tokens] == [{"id", "name", "last4"}]
     # 紐づけていないドメインも、選べる一覧に出す
-    assert "demo-shop.example" in zones
+    assert "demo-shop.example" in [t["value"] for t in zones]
     # F は Search Console のサイトが見つからない例。選べる一覧は出す
     not_added = next(p for a in properties.json() for p in a["properties"] if not p["added"])
     assert not_added["search_console"]["site_url"] is None

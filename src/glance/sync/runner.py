@@ -1,9 +1,9 @@
-"""Search Console・Bing・Cloudflare・GA4 の取り込み（data_sources.md §1〜§4・§6・§8、database_design.md §3〜§5・§10）。
+"""Search Console・Bing・Cloudflare・GA4・Buffer の取り込み（data_sources.md §1〜§4・§6・§8・§9、database_design.md §3〜§5・§10・§11）。
 
 ふだんは、ログイン中に画面を開いたときに API が裏で動かす（glance/sync/auto.py）。手で動かすときは
 python -m glance.sync（glance/sync/__main__.py）。紐づけたサイトだけを取る。
 取り方は、Search Console が glance/sync/gsc.py、Bing が glance/sync/bing.py、Cloudflare が glance/sync/cloudflare.py、
-GA4 が glance/sync/ga4.py。
+GA4 が glance/sync/ga4.py、Buffer が glance/sync/buffer.py。
 取得ごとに取得ログ（sync_runs）を残す（glance/sync/common.py）。
 """
 
@@ -16,11 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from glance.auth.crypto import TokenCipher
 from glance.bing.client import BingClient
+from glance.buffer.client import BufferClient
 from glance.cloudflare.client import CloudflareClient
 from glance.db.models import Connection, Site, Source
 from glance.google.factory import GoogleFactory
 from glance.jst import JST
 from glance.sync.bing import BingSync
+from glance.sync.buffer import BufferSync
 from glance.sync.cloudflare import CloudflareSync
 from glance.sync.common import Outcome, SyncLog, error_text
 from glance.sync.ga4 import Ga4Sync
@@ -35,6 +37,7 @@ class Syncer:
         google_factory: GoogleFactory,
         bing_client: BingClient,
         cloudflare_client: CloudflareClient,
+        buffer_client: BufferClient,
         cipher: TokenCipher | None,
         now: datetime,
         *,
@@ -43,18 +46,19 @@ class Syncer:
         gsc_months: int | None = None,
         report: Callable[[Outcome], None] = lambda _o: None,
     ) -> None:
-        """now は取り込みの「今」。Search Console・Bing・GA4 は今日（日本時間）、Cloudflare は今の時までを取る。"""
+        """now は取り込みの「今」。Search Console・Bing・GA4・Buffer は今日（日本時間）、Cloudflare は今の時までを取る。"""
         self._sessions = sessionmaker
         self._report = report
         log = SyncLog(sessionmaker, report)
         today = now.astimezone(JST).date()
         self._ga4 = Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails)
-        self._sources: dict[Source, GscSync | BingSync | CloudflareSync | Ga4Sync] = {
+        self._sources: dict[Source, GscSync | BingSync | CloudflareSync | Ga4Sync | BufferSync] = {
             # gsc_months: Search Console の過去分を、その月数前の月初から取る（コマンドの --months。gsc.py）
             "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, gsc_months),
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
             "cloudflare": CloudflareSync(sessionmaker, log, cloudflare_client, cipher, now),
             "ga4": self._ga4,
+            "buffer": BufferSync(sessionmaker, log, buffer_client, cipher, today),
         }
 
     async def run(self, sources: set[Source], site_ids: list[int] | None = None) -> list[Outcome]:

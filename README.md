@@ -14,6 +14,8 @@ GA4・Search Console・Bing・Cloudflare のデータを取り込み、管理コ
   月初から。1時間ごとの数字は昨日までの14日と今日だけ。今日の分は途中の数で、「更新」を押すと取り直す。[technical_design.md](docs/01_design/technical_design.md) §6.7、[screen_design.md](docs/01_design/screen_design.md) §10）
 - 設定（`/settings/sites`）: GA4 のプロパティの追加と、Search Console・Bing・Cloudflare の連携。ログイン中のアカウントとログアウトもここ
 - デモ（`/demo`）: ログインせずに、ダミーの数字で上の画面を見る
+- SNS（`/sns`）: Buffer で送った X・Threads の投稿ごとの表示・いいね・返信・リポストと、記事への流入（GA4）を見る（[sns_design.md](docs/01_design/sns_design.md)）。
+  取り込みは、ログイン中に画面を開いたときに API が裏で行う（紐づけごとに1日1回。送信から14日以内の投稿を読み直す。初めては3ヶ月前の月初から。[data_sources.md](docs/01_design/data_sources.md) §9）
 - アクセス（`/access`）: Cloudflare から取り込んだリクエストの数字（クローラー・UA・ページ・ブロック・チャレンジ。IP は取らない）で、不審なボットやリクエストの増えすぎを見る（[screen_design.md](docs/01_design/screen_design.md) §9）。
   取り込みは、ログイン中に画面を開いたとき、前に取ってから10分たっていれば行う（1日ごとはずっと貯め、1時間ごとは直近48時間だけ。[data_sources.md](docs/01_design/data_sources.md) §8）
 - プライバシーポリシー（`/privacy`）・利用規約（`/terms`）: Google の同意画面の設定に入れるページ（[screen_design.md](docs/01_design/screen_design.md) §8）。
@@ -114,4 +116,5 @@ CI は使わず、直した人（Claude も含む）が手で流す。
 | [docs/01_design/technical_design.md](docs/01_design/technical_design.md) | 技術構成（ライブラリ、ログインの手順、API、反映の手順） |
 | [docs/01_design/screen_design.md](docs/01_design/screen_design.md) | 画面設計 |
 | [docs/01_design/design_guideline.md](docs/01_design/design_guideline.md) | デザインガイドライン（色、文字、グラフの描き方） |
+| [docs/01_design/sns_design.md](docs/01_design/sns_design.md) | SNS（Buffer 連携）の設計（画面・取り込み・API の回数。リアルタイムと GA4 のまとめ方の案を含む） |
 | [deploy/vps_setup.md](deploy/vps_setup.md) | VPS の開設手順（Cloudflare・Google の設定を含む）と、ふだんの運用 |

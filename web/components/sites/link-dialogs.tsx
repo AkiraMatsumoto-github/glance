@@ -15,10 +15,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, errorMessage } from "@/lib/api";
-import type { GscChoice, SavedKey, Site } from "@/lib/types";
+import type { GscChoice, LinkTarget, SavedKey, Site } from "@/lib/types";
 import { useData, useSave } from "@/lib/use-data";
 
-// サイト設定の、Search Console・Bing・Cloudflare の紐づけのダイアログ（docs/01_design/screen_design.md §4）。
+// サイト設定の、Search Console・Bing・Cloudflare・Buffer の紐づけのダイアログ（docs/01_design/screen_design.md §4）。
 // 本物は /api、デモは /api/demo から一覧を取る。デモは見るだけで、保存などのボタンは押せない
 
 const NONE = ""; // 「紐づけない」
@@ -31,7 +31,7 @@ type DialogProps = {
   onSaved: () => void; // 保存したら一覧を読み直す
 };
 
-// 紐づけ先（サイト・ドメイン）の一覧から1つ選ぶ。最後に「紐づけない」
+// 紐づけ先（サイト・ドメイン・組織）の一覧から1つ選ぶ。最後に「紐づけない」
 function SiteChoices({
   name,
   options,
@@ -42,7 +42,7 @@ function SiteChoices({
   legend = "サイト",
 }: {
   name: string;
-  options: string[];
+  options: LinkTarget[];
   value: string;
   onChange: (value: string) => void;
   demo: boolean;
@@ -54,19 +54,19 @@ function SiteChoices({
       <legend className="mb-1.5 text-xs font-medium text-ink-3">{legend}</legend>
       {options.length === 0 && <p className="mb-2 text-ink-3">見られる{legend}がありません。</p>}
       <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border">
-        {[...options, NONE].map((option) => (
-          <li key={option || "none"}>
+        {[...options, { value: NONE, label: "" }].map((option) => (
+          <li key={option.value || "none"}>
             <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm in-disabled:cursor-default">
               <input
                 type="radio"
                 name={name}
-                value={option}
-                checked={value === option}
-                onChange={() => onChange(option)}
+                value={option.value}
+                checked={value === option.value}
+                onChange={() => onChange(option.value)}
                 className="accent-ink"
               />
-              {option ? <span className="truncate">{option}</span> : <span className="text-ink-3">紐づけない</span>}
-              {option && badge?.(option)}
+              {option.value ? <span className="truncate">{option.label}</span> : <span className="text-ink-3">紐づけない</span>}
+              {option.value && badge?.(option.value)}
             </label>
           </li>
         ))}
@@ -161,7 +161,7 @@ function GscBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: S
       {error && <Notice>{error}</Notice>}
       <SiteChoices
         name="gsc"
-        options={choice.candidates}
+        options={choice.candidates.map((url) => ({ value: url, label: url }))}
         value={value}
         onChange={setPicked}
         demo={demo}
@@ -181,12 +181,14 @@ function GscBody({ site, base, demo, onClose, onSaved }: DialogProps & { site: S
   );
 }
 
-// --- キーで見る連携（Bing の API キー・Cloudflare の API トークン）-----------------------------------------
+// --- キーで見る連携（Bing の API キー・Cloudflare の API トークン・Buffer の API キー）-----------------------
 // キーを選び（または新しく入れ）、そのキーで見られる紐づけ先から選ぶ。キーは顧客ごとに複数持て、画面には名前と末尾4文字だけを出す。
-// Bing と Cloudflare は、言葉と取り先だけが違う（API も共通。src/glance/keys.py）
+// Bing・Cloudflare・Buffer は、言葉と取り先だけが違う（ダイアログは KeyLinkDialog で共通。API も共通。src/glance/keys.py）
 
 type KeyLink = {
   name: string; // ラジオの名前
+  title: string; // ダイアログの題
+  description: (siteName: string) => string; // ダイアログの説明
   keysPath: string; // 保存済みのキーの一覧（base からの道）。保存は POST、入れ直しは PUT {keysPath}/{id}
   targetsPath: string; // そのキーで見られる紐づけ先（{keysPath}/{id}/{targetsPath}）
   linkedKeyId: (site: Site) => number | null;
@@ -205,8 +207,10 @@ type KeyLink = {
   };
 };
 
-const BING: KeyLink = {
+export const BING: KeyLink = {
   name: "bing",
+  title: "Bing を設定",
+  description: (siteName) => `Bing Webmaster Tools の API キーで見られるサイトから、「${siteName}」に紐づけるサイトを選びます。`,
   keysPath: "/bing/keys",
   targetsPath: "sites",
   linkedKeyId: (site) => site.links.bing_key_id,
@@ -227,8 +231,10 @@ const BING: KeyLink = {
 };
 
 // Cloudflare の API トークン（docs/01_design/screen_design.md §4・§9）。紐づけ先はドメイン（ゾーン）
-const CLOUDFLARE: KeyLink = {
+export const CLOUDFLARE: KeyLink = {
   name: "cloudflare",
+  title: "Cloudflare を設定",
+  description: (siteName) => `Cloudflare の API トークンで見られるドメインから、「${siteName}」に紐づけるドメインを選びます。`,
   keysPath: "/cloudflare/tokens",
   targetsPath: "zones",
   linkedKeyId: (site) => site.links.cloudflare_token_id,
@@ -253,30 +259,36 @@ const CLOUDFLARE: KeyLink = {
   },
 };
 
-export function BingDialog({ site, base, demo, onClose, onSaved }: DialogProps) {
-  return (
-    <LinkDialog
-      open={site !== null}
-      onClose={onClose}
-      title="Bing を設定"
-      description={`Bing Webmaster Tools の API キーで見られるサイトから、「${site?.name ?? ""}」に紐づけるサイトを選びます。`}
-    >
-      {site && <KeyLinkBody key={site.id} link={BING} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />}
-    </LinkDialog>
-  );
-}
+// Buffer の API キー（SNS の画面。docs/01_design/sns_design.md §4）。紐づけ先は組織（値は ID、画面には名前と中の SNS）で、
+// 組織の中の X・Threads の投稿を全部使う
+export const BUFFER: KeyLink = {
+  name: "buffer",
+  title: "Buffer を設定",
+  description: (siteName) =>
+    `Buffer の API キーで見られる組織から、「${siteName}」に紐づける組織を選びます。組織の中の SNS の投稿を全部使います。`,
+  keysPath: "/buffer/keys",
+  targetsPath: "organizations",
+  linkedKeyId: (site) => site.links.buffer_key_id,
+  linkedTarget: (site) => site.links.buffer_organization,
+  save: (site, keyId, target) =>
+    api(`/api/sites/${site.id}/buffer`, { method: "PUT", json: { key_id: keyId, organization: target } }),
+  words: {
+    key: "API キー",
+    keyName: "キーの名前",
+    keyNamePlaceholder: "名前（例: 会社のサイトの Buffer）",
+    secretPlaceholder: "API キーを貼り付ける",
+    addKey: "新しいキーを追加",
+    saveKey: "キーを保存",
+    target: "組織",
+    steps: ["Buffer（publish.buffer.com）の「Settings」→「API」を開く", "API キーを作り、出たキーを上の欄に貼る"],
+    note: "投稿の数字は、個人用の API キーでしか読めません。保存したキーは、末尾4文字だけを出します。「入れ直す」で替えると、そのキーを使う全サイトに効きます。",
+  },
+};
 
-export function CloudflareDialog({ site, base, demo, onClose, onSaved }: DialogProps) {
+export function KeyLinkDialog({ link, site, base, demo, onClose, onSaved }: DialogProps & { link: KeyLink }) {
   return (
-    <LinkDialog
-      open={site !== null}
-      onClose={onClose}
-      title="Cloudflare を設定"
-      description={`Cloudflare の API トークンで見られるドメインから、「${site?.name ?? ""}」に紐づけるドメインを選びます。`}
-    >
-      {site && (
-        <KeyLinkBody key={site.id} link={CLOUDFLARE} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />
-      )}
+    <LinkDialog open={site !== null} onClose={onClose} title={link.title} description={link.description(site?.name ?? "")}>
+      {site && <KeyLinkBody key={site.id} link={link} site={site} base={base} demo={demo} onClose={onClose} onSaved={onSaved} />}
     </LinkDialog>
   );
 }
@@ -294,13 +306,14 @@ function KeyLinkBody({ link, site, base, demo, onClose, onSaved }: DialogProps &
   const keys = loadedKeys?.data ? [...loadedKeys.data.filter((k) => !added.some((a) => a.id === k.id)), ...added] : null;
   const linkedKey = link.linkedKeyId(site);
   const keyChoice = picked ?? linkedKey ?? keys?.[0]?.id ?? NEW_KEY;
-  const loadedSites = useData<string[]>(
+  const loadedSites = useData<LinkTarget[]>(
     keys && keyChoice !== NEW_KEY ? `${base}${link.keysPath}/${keyChoice}/${link.targetsPath}` : null,
     sitesReload,
   );
   const sites = loadedSites?.data ?? null;
   const current = keyChoice === linkedKey ? link.linkedTarget(site) : null;
-  const siteValue = pickedSite !== null && (pickedSite === NONE || sites?.includes(pickedSite)) ? pickedSite : (current ?? NONE);
+  const siteValue =
+    pickedSite !== null && (pickedSite === NONE || sites?.some((t) => t.value === pickedSite)) ? pickedSite : (current ?? NONE);
   const { busy, error, save } = useSave(() => {
     onSaved();
     onClose();

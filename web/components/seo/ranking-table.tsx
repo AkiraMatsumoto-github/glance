@@ -5,7 +5,7 @@ import { useState } from "react";
 import { SelectPrompt } from "@/components/site-selection";
 import { SeriesLegend } from "@/components/series-legend";
 import { SiteName } from "@/components/site-name";
-import { CHANGE_SORT_TITLE, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
+import { CHANGE_SORT_TITLE, MAX_ROWS, type SortColumn, SortHead, siteOrder, useSort } from "@/components/table-parts";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatNumber } from "@/lib/format";
@@ -20,7 +20,6 @@ import { NUM } from "@/lib/utils";
 // API はサイトごとの上位100件を返すので、どのサイトの組み合わせでも上位100件はこの中に入る
 
 const LIMIT = 20;
-const MAX = 100;
 
 type Row = {
   key: string;
@@ -85,7 +84,7 @@ export function RankingTable({
   };
   const { sorter, sort } = useSort(columns, "clicks");
   const rows = sort(rowsOf(kind, sites).sort((a, b) => b.impressions - a.impressions));
-  const shown = rows.slice(0, expanded ? MAX : LIMIT);
+  const shown = rows.slice(0, expanded ? MAX_ROWS : LIMIT);
 
   return (
     <section className="rounded-xl border bg-surface">
@@ -163,7 +162,7 @@ export function RankingTable({
           {rows.length > LIMIT && (
             <div className="border-t px-4 py-2">
               <Button variant="ghost" size="sm" onClick={() => setExpanded(!expanded)}>
-                {expanded ? `上位${LIMIT}件に戻す` : `もっと見る（${Math.min(rows.length, MAX)}件まで）`}
+                {expanded ? `上位${LIMIT}件に戻す` : `もっと見る（${Math.min(rows.length, MAX_ROWS)}件まで）`}
               </Button>
             </div>
           )}

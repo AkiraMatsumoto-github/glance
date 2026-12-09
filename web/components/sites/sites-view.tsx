@@ -8,7 +8,7 @@ import { PageBar, PageBody } from "@/components/page-bar";
 import { LoginLink, LogoutButton, SignedInAs } from "@/components/sites/account";
 import { AddSiteDialog } from "@/components/sites/add-site-dialog";
 import { DeleteSiteDialog } from "@/components/sites/delete-site-dialog";
-import { BingDialog, CloudflareDialog, GscDialog } from "@/components/sites/link-dialogs";
+import { BING, BUFFER, CLOUDFLARE, GscDialog, KeyLinkDialog } from "@/components/sites/link-dialogs";
 import { LOCKED, Locked } from "@/components/sites/locked";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ import type { Site } from "@/lib/types";
 // 設定の画面の中身（docs/01_design/screen_design.md §4・§6）。サイトの一覧と、ログイン中のアカウント（固定バー）・
 // 「ログアウト」（表の下の右端。デモは、同じ所に「ログイン」）。
 // 本物は /api のサイトを扱う。デモは /api/demo のダミーを見るだけで、追加・名前・並び・削除・紐づけはできない。
-// GA4・Search Console・Bing・Cloudflare は、見やすさのため列を分ける
+// GA4・Search Console・Bing・Cloudflare・Buffer は、見やすさのため列を分ける
 export function SitesView({ demo = false }: { demo?: boolean }) {
   const base = demo ? "/api/demo" : "/api";
   const [sites, setSites] = useState<Site[] | null>(null);
@@ -29,6 +29,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
   const [gscSite, setGscSite] = useState<Site | null>(null);
   const [bingSite, setBingSite] = useState<Site | null>(null);
   const [cloudflareSite, setCloudflareSite] = useState<Site | null>(null);
+  const [bufferSite, setBufferSite] = useState<Site | null>(null);
 
   const load = useCallback(
     () =>
@@ -84,7 +85,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
             </p>
           ) : (
             // スマホでは名前の欄が潰れないよう、表に最小の幅を付けて横にスクロールさせる（ほかの表と同じ）
-            <Table className="min-w-[960px]">
+            <Table className="min-w-[1100px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-24 pl-4">並び</TableHead>
@@ -93,6 +94,7 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
                   <TableHead>Search Console</TableHead>
                   <TableHead>Bing</TableHead>
                   <TableHead>Cloudflare</TableHead>
+                  <TableHead>Buffer</TableHead>
                   <TableHead className="w-20 pr-4" />
                 </TableRow>
               </TableHeader>
@@ -130,13 +132,21 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
                     </TableCell>
                     <TableCell className="tabular-nums">{site.ga4_property_id}</TableCell>
                     <TableCell>
-                      <LinkCell url={site.links.gsc_site_url} onEdit={() => setGscSite(site)} />
+                      <LinkCell target={site.links.gsc_site_url} title={site.links.gsc_site_url} onEdit={() => setGscSite(site)} />
                     </TableCell>
                     <TableCell>
-                      <LinkCell url={site.links.bing_site_url} onEdit={() => setBingSite(site)} />
+                      <LinkCell target={site.links.bing_site_url} title={site.links.bing_site_url} onEdit={() => setBingSite(site)} />
                     </TableCell>
                     <TableCell>
-                      <LinkCell url={site.links.cloudflare_zone} onEdit={() => setCloudflareSite(site)} />
+                      <LinkCell
+                        target={site.links.cloudflare_zone}
+                        title={site.links.cloudflare_zone}
+                        onEdit={() => setCloudflareSite(site)}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      {/* Buffer の紐づけ先は組織の ID（意味の無い文字列）なので、ホバーに出さない */}
+                      <LinkCell target={site.links.buffer_organization} title={null} onEdit={() => setBufferSite(site)} />
                     </TableCell>
                     <TableCell className="pr-4 text-right">
                       <Locked demo={demo}>
@@ -166,8 +176,16 @@ export function SitesView({ demo = false }: { demo?: boolean }) {
         />
 
         <GscDialog site={gscSite} base={base} demo={demo} onClose={() => setGscSite(null)} onSaved={load} />
-        <BingDialog site={bingSite} base={base} demo={demo} onClose={() => setBingSite(null)} onSaved={load} />
-        <CloudflareDialog site={cloudflareSite} base={base} demo={demo} onClose={() => setCloudflareSite(null)} onSaved={load} />
+        <KeyLinkDialog link={BING} site={bingSite} base={base} demo={demo} onClose={() => setBingSite(null)} onSaved={load} />
+        <KeyLinkDialog
+          link={CLOUDFLARE}
+          site={cloudflareSite}
+          base={base}
+          demo={demo}
+          onClose={() => setCloudflareSite(null)}
+          onSaved={load}
+        />
+        <KeyLinkDialog link={BUFFER} site={bufferSite} base={base} demo={demo} onClose={() => setBufferSite(null)} onSaved={load} />
 
         <DeleteSiteDialog site={deleting} onClose={() => setDeleting(null)} onDelete={remove} />
       </PageBody>
@@ -209,13 +227,14 @@ function NameInput({ site, readOnly, onSave }: { site: Site; readOnly: boolean; 
   );
 }
 
-// Search Console・Bing・Cloudflare の紐づけ。サイトの URL は出さず「連携あり／連携なし」だけにする（ホバーで紐づけ先）。
+// Search Console・Bing・Cloudflare・Buffer の紐づけ。紐づけ先は出さず「連携あり／連携なし」だけにする（title はホバーに出す
+// 紐づけ先。Search Console・Bing は URL、Cloudflare はドメイン。Buffer は出さない）。
 // 状態の色は、アイコンと文と一緒に使う（design_guideline.md §2.3）
-function LinkCell({ url, onEdit }: { url: string | null; onEdit: () => void }) {
+function LinkCell({ target, title, onEdit }: { target: string | null; title: string | null; onEdit: () => void }) {
   return (
     <div className="flex items-center gap-3">
-      {url ? (
-        <span className="flex items-center gap-1.5 whitespace-nowrap" title={url}>
+      {target ? (
+        <span className="flex items-center gap-1.5 whitespace-nowrap" title={title ?? undefined}>
           <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
           連携あり
         </span>
@@ -223,7 +242,7 @@ function LinkCell({ url, onEdit }: { url: string | null; onEdit: () => void }) {
         <span className="whitespace-nowrap text-ink-3">連携なし</span>
       )}
       <Button variant="outline" size="xs" onClick={onEdit}>
-        {url ? "変更" : "設定する"}
+        {target ? "変更" : "設定する"}
       </Button>
     </div>
   );

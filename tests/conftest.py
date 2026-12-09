@@ -14,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 
 from glance.bing.client import BingClient, FakeBingClient
+from glance.buffer.client import BufferClient, FakeBufferClient
 from glance.cloudflare.client import CloudflareClient, FakeCloudflareClient
 from glance.config import Settings
 from glance.google.fake import FakeGoogleClient
@@ -61,7 +62,7 @@ def clean_database(database_url: str) -> None:
     """テストの前に、テスト用の DB を空にする（顧客は、マイグレーションで作る1つだけにする）。"""
     db_query(
         database_url,
-        "TRUNCATE sessions, connections, sites, bing_keys, cloudflare_tokens, cf_agents, cf_paths, radar_bots, users"
+        "TRUNCATE sessions, connections, sites, bing_keys, cloudflare_tokens, buffer_keys, cf_agents, cf_paths, radar_bots, users"
         " RESTART IDENTITY CASCADE",
     )
     db_query(database_url, "DELETE FROM tenants WHERE id <> 1")
@@ -123,7 +124,15 @@ def cloudflare() -> CloudflareClient:
 
 
 @pytest.fixture
-async def app(database_url: str, google: GoogleClient, bing: BingClient, cloudflare: CloudflareClient) -> AsyncIterator[FastAPI]:
+def buffer() -> BufferClient:
+    """テストで差し替える Buffer のクライアント。既定は「bad」で始まるキーだけを使えないキーとするダミー。"""
+    return FakeBufferClient()
+
+
+@pytest.fixture
+async def app(
+    database_url: str, google: GoogleClient, bing: BingClient, cloudflare: CloudflareClient, buffer: BufferClient
+) -> AsyncIterator[FastAPI]:
     clean_database(database_url)
     application = create_app(
         make_settings(database_url),
@@ -131,6 +140,7 @@ async def app(database_url: str, google: GoogleClient, bing: BingClient, cloudfl
         realtime_timeout=0.5,
         bing_client=bing,
         cloudflare_client=cloudflare,
+        buffer_client=buffer,
     )
     yield application
     await application.state.auto_sync.close()  # 画面を開いたときの取り込みが残っていれば止める
@@ -159,6 +169,7 @@ def make_syncer(
         app.state.google_factory,
         app.state.bing_client,
         app.state.cloudflare_client,
+        app.state.buffer_client,
         app.state.cipher,
         now,
         sitemap_fetcher=FakeSitemapFetcher(),

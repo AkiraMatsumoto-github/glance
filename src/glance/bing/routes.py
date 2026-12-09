@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from glance.bing.client import BingClient, BingKeyInvalid, BingUnavailable
 from glance.db.models import BingKey
 from glance.errors import AppError
-from glance.keys import KeySource, add_key_routes
+from glance.keys import KeySource, Target, add_key_routes, plain_targets
 
 router = APIRouter(prefix="/api")
 
@@ -30,7 +30,11 @@ async def _verify(request: Request, api_key: str) -> None:
     await bing_sites(request, api_key)
 
 
+async def _targets(request: Request, api_key: str) -> list[Target]:
+    return plain_targets(await bing_sites(request, api_key))
+
+
 BING_KEYS = KeySource(
-    model=BingKey, label="Bing のキー", noun="キー", target_label="Bing のサイト", verify=_verify, targets=bing_sites
+    model=BingKey, label="Bing のキー", noun="キー", target_label="Bing のサイト", verify=_verify, targets=_targets
 )
 add_key_routes(router, "/bing/keys", "sites", BING_KEYS)

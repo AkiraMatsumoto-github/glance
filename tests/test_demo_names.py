@@ -25,6 +25,8 @@ DEMO_URLS = [
     "/api/demo/ga4/rows?kind=event&sites=1&sites=2&sites=3&sites=4&sites=5",
     "/api/demo/ga4/flows/item?kind=channel&key=Organic%20Search&sites=1&sites=2&sites=3&sites=4&sites=5",
     "/api/demo/ga4/flows/item?kind=source_medium&key=google%20%2F%20organic&sites=1&sites=2&sites=3&sites=4&sites=5",
+    "/api/demo/sns",
+    "/api/demo/sns/posts/item?id=1-20261201-0-x",
     "/api/demo/sites",
     "/api/demo/ga4/properties",
     "/api/demo/sites/1/gsc",
@@ -32,6 +34,8 @@ DEMO_URLS = [
     "/api/demo/bing/keys/1/sites",
     "/api/demo/cloudflare/tokens",
     "/api/demo/cloudflare/tokens/1/zones",
+    "/api/demo/buffer/keys",
+    "/api/demo/buffer/keys/1/organizations",
 ]
 
 

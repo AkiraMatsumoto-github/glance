@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from glance.cloudflare.client import CloudflareClient, CloudflareRateLimited, CloudflareTokenInvalid, CloudflareUnavailable
 from glance.db.models import CloudflareToken
 from glance.errors import AppError
-from glance.keys import KeySource, add_key_routes
+from glance.keys import KeySource, Target, add_key_routes, plain_targets
 
 router = APIRouter(prefix="/api")
 
@@ -41,10 +41,10 @@ async def _verify(request: Request, token: str) -> None:
         await _client(request).verify(token)
 
 
-async def cloudflare_zones(request: Request, token: str) -> list[str]:
+async def cloudflare_zones(request: Request, token: str) -> list[Target]:
     """このトークンで見られるドメイン（ゾーンの名前）。"""
     with _errors():
-        return [z.name for z in await _client(request).zones(token)]
+        return plain_targets(z.name for z in await _client(request).zones(token))
 
 
 CLOUDFLARE_TOKENS = KeySource(

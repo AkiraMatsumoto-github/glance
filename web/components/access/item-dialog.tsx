@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentCountTable, StatusTable } from "@/components/access/parts";
+import { CountBars } from "@/components/count-bars";
 import { DataDialog, DialogBlock } from "@/components/data-dialog";
 import { type SortColumn, SortHead, useSort } from "@/components/table-parts";
 import { Stat } from "@/components/selectable-card";
@@ -15,39 +16,6 @@ import { NUM } from "@/lib/utils";
 // 回数・時間ごとの回数・返したステータスの内訳と、UA なら来たページ、ページなら来た UA
 
 export type OpenItem = { kind: AccessItemKind; value: string };
-
-// 時間ごとの回数の小さな棒。区切りごとに薄い枠を敷き、0 の区切りも空いた枠として見せる（棒を詰めない。2026-11-29 利用者の指摘）。
-// 値は読み上げ用に、いちばん多い区切りを文で添える
-function Bars({ item, bucket }: { item: AccessItem; bucket: Bucket }) {
-  const max = Math.max(1, ...item.series.map((p) => p.requests));
-  const peak = item.series.reduce((a, b) => (b.requests > a.requests ? b : a), item.series[0]);
-  const { slot } = bucketFormat(bucket);
-  const label = peak ? `いちばん多いのは ${slot(peak.time)} の ${formatNumber(peak.requests)} 回` : "リクエストなし";
-  return (
-    <div>
-      <div className="flex h-16 gap-1" role="img" aria-label={label}>
-        {item.series.map((p) => (
-          <div
-            key={p.time}
-            className="flex min-w-0 flex-1 items-end rounded-t-sm bg-hover"
-            title={`${slot(p.time)}　${formatNumber(p.requests)} 回`}
-          >
-            <div
-              className="w-full rounded-t-sm bg-ink-3"
-              style={{ height: `${Math.max(p.requests ? 4 : 0, (p.requests / max) * 100)}%` }}
-            />
-          </div>
-        ))}
-      </div>
-      {item.series.length > 0 && (
-        <div className="mt-1 flex justify-between text-xs text-ink-3">
-          <span>{slot(item.series[0].time)}</span>
-          <span>{slot(item.series[item.series.length - 1].time)}</span>
-        </div>
-      )}
-    </div>
-  );
-}
 
 type ItemPage = AccessItem["pages"][number];
 
@@ -77,7 +45,12 @@ function Content({ item, bucket, onOpen }: { item: AccessItem; bucket: Bucket; o
       </div>
 
       <DialogBlock title={`${unit}の回数`}>
-        <Bars item={item} bucket={bucket} />
+        <CountBars
+          points={item.series.map((p) => ({ time: p.time, count: p.requests }))}
+          slot={slot}
+          unit="回"
+          none="リクエストなし"
+        />
       </DialogBlock>
 
       {item.statuses.length > 0 && (

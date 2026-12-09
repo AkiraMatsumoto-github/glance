@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChartColumn, Clock, type LucideIcon, Search, Settings } from "lucide-react";
+import { Bot, ChartColumn, Clock, type LucideIcon, MessageCircle, Search, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
@@ -17,6 +17,7 @@ export const NAV: NavItem[] = [
   { href: "/ga4", label: "GA4", icon: ChartColumn },
   { href: "/seo", label: "SEO", icon: Search },
   { href: "/access", label: "アクセス", icon: Bot },
+  { href: "/sns", label: "SNS", icon: MessageCircle },
   { href: "/settings/sites", label: "設定", icon: Settings },
 ];
 export const DEMO_NAV = NAV.map((item) => ({ ...item, href: item.href === "/" ? "/demo" : `/demo${item.href}` }));

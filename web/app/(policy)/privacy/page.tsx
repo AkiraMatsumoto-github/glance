@@ -13,7 +13,7 @@ export default function PrivacyPage() {
         <h1 className="text-xl font-semibold">プライバシーポリシー</h1>
         <p className="text-ink-2">
           Glance（以下「本サービス」）は、松本 章（以下「運営者」）が提供する、{"Google アナリティクス 4"}・Google
-          Search Console・Bing Webmaster Tools・Cloudflare の数字を、複数のサイトをまとめて1つの画面で見るためのツールです。本サービスでの利用者の情報の扱いを、次のとおり定めます。
+          Search Console・Bing Webmaster Tools・Cloudflare・Buffer の数字を、複数のサイトをまとめて1つの画面で見るためのツールです。本サービスでの利用者の情報の扱いを、次のとおり定めます。
         </p>
       </header>
 
@@ -36,6 +36,10 @@ export default function PrivacyPage() {
             Cloudflare の情報：利用者が入力した API トークンと、それで取得した、サイトへのリクエストの集計（日時ごとの回数、ブラウザやボットの名乗り（User-Agent）、ページのパス、応答のステータス、Cloudflare
             がブロック・チャレンジしたか）。サイトを訪れた人の IP アドレスは取得しません。
           </li>
+          <li>
+            Buffer の情報：利用者が入力した API キーと、それで取得した、Buffer で送った X・Threads の投稿（本文・送った日時・投稿の
+            URL）と、その表示・いいね・返信・リポストなどの数。読み取るだけで、投稿や書き換えはしません。
+          </li>
           <li>利用者が入力した情報：サイトの名前など。</li>
           <li>クッキー：ログインの状態を保つためのクッキー。広告や行動の追跡のためのクッキーは使いません。</li>
         </PolicyList>
@@ -45,7 +49,7 @@ export default function PrivacyPage() {
         <p>取得した情報は、次のことだけに使います。</p>
         <PolicyList>
           <li>利用者本人に、その利用者が許可したサイトの数字を画面で見せるため</li>
-          <li>Google Search Console・Bing Webmaster Tools・Cloudflare のデータを、利用者がログイン中に画面を開いたときに取り込んでおくため</li>
+          <li>Google Search Console・Bing Webmaster Tools・Cloudflare・Buffer のデータを、利用者がログイン中に画面を開いたときに取り込んでおくため</li>
           <li>ログインした人が、使うことを許可された人かを確かめるため</li>
           <li>障害の調査と、不正な利用を防ぐため</li>
         </PolicyList>
@@ -103,7 +107,11 @@ export default function PrivacyPage() {
         </p>
       </PolicySection>
 
-      <p className="text-ink-3">制定日：2026年11月29日</p>
+      <p className="text-ink-3">
+        制定日：2026年11月29日
+        <br />
+        改定日：2026年12月9日（Buffer の情報を足した）
+      </p>
     </>
   );
 }

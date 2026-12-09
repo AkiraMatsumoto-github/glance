@@ -51,6 +51,8 @@ async def test_add_site_with_gsc_site(logged_in: AsyncClient, database_url: str)
         "bing_key_id": None,
         "cloudflare_zone": None,
         "cloudflare_token_id": None,
+        "buffer_organization": None,
+        "buffer_key_id": None,
     }
     assert db_query(database_url, "SELECT source, auth_method, user_id FROM connections ORDER BY source") == [
         ("ga4", "google", 1),
@@ -121,7 +123,7 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
     dup = await logged_in.post("/api/bing/keys", json={"name": "LogiShift 用", "secret": "key-bbbb-2222"})
     assert dup.json()["code"] == "name_taken"
     assert (await logged_in.get("/api/bing/keys")).json() == [key]
-    assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == SITES_A
+    assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == [{"value": s, "label": s} for s in SITES_A]
 
     # 紐づける。キーで見られないサイトは受け付けない
     no_key = await logged_in.put(f"/api/sites/{site['id']}/bing", json={"site_url": SITES_A[0]})
@@ -141,7 +143,7 @@ async def test_bing_keys_and_link(logged_in: AsyncClient, database_url: str) -> 
     assert (await logged_in.put(f"/api/bing/keys/{key['id']}", json={"secret": "key-wrong-0000"})).status_code == 400
     updated = await logged_in.put(f"/api/bing/keys/{key['id']}", json={"secret": "key-bbbb-2222"})
     assert updated.json()["last4"] == "2222"
-    assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == SITES_B
+    assert (await logged_in.get(f"/api/bing/keys/{key['id']}/sites")).json() == [{"value": s, "label": s} for s in SITES_B]
 
     # 外す。取り込んだ数字のために、サイトの紐づけ以外（キー）は残す
     await logged_in.put(f"/api/sites/{site['id']}/bing", json={"key_id": None, "site_url": None})

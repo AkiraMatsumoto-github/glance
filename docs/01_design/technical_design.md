@@ -146,7 +146,7 @@ glance/
 | `GET /api/demo/access`・`/api/demo/access/sites/{id}`・`/api/demo/access/sites/{id}/item`・`/api/demo/access/crawlers`・`/api/demo/access/crawlers/item` | アクセスの画面（Cloudflare）のデモ用のダミー（§6.6）。ログイン不要 |
 | `GET /api/ga4`・`/api/ga4/rows`・`/api/ga4/flows/item` | 取り込んだ GA4 の数字（GA4 の画面。§6.7） |
 | `GET /api/demo/ga4`・`/api/demo/ga4/rows`・`/api/demo/ga4/flows/item` | GA4 の画面のデモ用のダミー（§6.7）。ログイン不要 |
-| `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
+| `GET /api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones`・`/api/demo/buffer/keys`・`/api/demo/buffer/keys/{id}/organizations` | サイト設定のデモ用のダミー（§6.4）。ログイン不要 |
 
 ### 6.1 `GET /api/realtime`
 
@@ -281,7 +281,7 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 - `PUT /api/sites/{id}/cloudflare`: `{"token_id", "zone"}`。トークンを選んでいなければ 400（`key_required`）、トークンで見られるドメインでなければ 400（`unknown_target`）。`zone` が `null` で外す（取り込んだ数字とトークンは残す）。応答は 204。
 - トークンはヘッダー（`Authorization: Bearer`）で送り、URL には出さない。
 
-**デモ**（`/api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones`。`glance/sites/demo.py`）
+**デモ**（`/api/demo/sites`・`/api/demo/ga4/properties`・`/api/demo/sites/{id}/gsc`・`/api/demo/bing/keys`・`/api/demo/bing/keys/{id}/sites`・`/api/demo/cloudflare/tokens`・`/api/demo/cloudflare/tokens/{id}/zones`・`/api/demo/buffer/keys`・`/api/demo/buffer/keys/{id}/organizations`。`glance/sites/demo.py`）
 
 - ログイン不要。デモのサイト設定（[screen_design.md](screen_design.md) §6）が使う。応答の形は本物と同じ。
 - サイトは「デモサイト A〜E」（`glance/google/fake.py` の `DEMO_SITES`）で、Search Console・Bing（キーは「デモのキー」1つ）・Cloudflare（トークンは1つ）を紐づけ済み。ドメインは `demo-a.example` など（`.example` は例のために取ってあるもので、実在しない）。プロパティは、その5つ（追加済み）と、未追加で Search Console のサイトが見つからない「デモサイト F」。
@@ -293,11 +293,11 @@ Bing のキーと Cloudflare のトークンは、表は別々（`bing_keys`・`
 
 **画面を開いたときの取り込み**（`glance/sync/auto.py`。2026-11-29 利用者の決定。毎日のタイマーはやめた）
 
-- ログイン後の画面（リアルタイム・SEO・アクセス・GA4・サイト設定）を開くたび（画面を移るたびも）、画面が `POST /api/sync` を呼ぶ（[screen_design.md](screen_design.md) §1）。
-- API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`・`cloudflare`・`ga4`）ごとに、その紐づけ先（`target`）の取得ログが新しいかを見る。Search Console・Bing・GA4 は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログ（直近の1時間ごとの数を見るため。2026-11-29 利用者の決定）。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに、取り込み中のソース（`{"running": ["gsc", "cloudflare"]}` など。今始めたものも含む）と、ソースごとの取り込みが終わった回数（`"finished": {"gsc": 3, "bing": 1, "cloudflare": 12, "ga4": 2}` など。API を起動してから、失敗した回も数える）を返す。
+- ログイン後の画面（リアルタイム・SEO・アクセス・GA4・SNS・サイト設定）を開くたび（画面を移るたびも）、画面が `POST /api/sync` を呼ぶ（[screen_design.md](screen_design.md) §1）。
+- API は、ログインした人の顧客の紐づけ（接続設定の `gsc`・`bing`・`cloudflare`・`ga4`・`buffer`）ごとに、その紐づけ先（`target`）の取得ログが新しいかを見る。Search Console・Bing・GA4・Buffer は今日（日本時間）の取得ログ、Cloudflare は10分以内の取得ログ（直近の1時間ごとの数を見るため。2026-11-29 利用者の決定）。無いものだけを、API の中で裏で取り込む（下の「取り込みの処理」と同じ処理）。応答は待たずに、取り込み中のソース（`{"running": ["gsc", "cloudflare"]}` など。今始めたものも含む）と、ソースごとの取り込みが終わった回数（`"finished": {"gsc": 3, "bing": 1, "cloudflare": 12, "ga4": 2}` など。API を起動してから、失敗した回も数える）を返す。
   - Search Console・Bing・GA4 は、1日に何回開いても紐づけごとに1回だけ。Cloudflare は10分に1回まで。失敗した回も数える（同じ失敗で何度も API を呼ばない。Search Console・Bing・GA4 は翌日、Cloudflare は10分後にやり直す）。
   - 新しく紐づけたもの・紐づけ先を変えたものは、その日のうちでも次に開いたときに取る（紐づけ先ごとに見るため）。
-  - 「更新」を押したときは、画面が `POST /api/sync/refresh`（`{"sources": ["cloudflare"]}` のように、その画面の数字のソース）を呼ぶ。API は、そのソースの紐づけのうち、取り終えていないものを取る（2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝Search Console・Bing は1時間以内、Cloudflare は10分以内に取得ログがあり、どの表も最後の回が成功している（Search Console は直近の数字が1日の中でも変わり、新しい日が入る時刻も決まっていないので、1時間たてば取り直す。2026-11-30 利用者の決定）。取り終えていれば、同じ数を取り直さない。GA4 は押したら毎回取り直す（今日の途中の数字を出し、新しくするのは「更新」を押したときだけにしたため。2026-12-01 利用者の決定）。GA4 は、今日を取ったあとに、続けて別の回で昨日を取り直す（2026-12-06 利用者の決定。昨日の数字も遅れて入るので、1日の初めの回だけでは、その日のうちは昨日が少ないまま残った）。終わった回数は、今日を取り終えた所と、昨日を取り終えた所で1回ずつ増える。頼むソースは、SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare、GA4 の画面は GA4。
+  - 「更新」を押したときは、画面が `POST /api/sync/refresh`（`{"sources": ["cloudflare"]}` のように、その画面の数字のソース）を呼ぶ。API は、そのソースの紐づけのうち、取り終えていないものを取る（2026-11-30 利用者の決定。トークンの権限が足りずに失敗した後、権限を直して「更新」を押しても、10分・翌日まで取り直さなかった）。取り終えている＝Search Console・Bing は1時間以内、Cloudflare は10分以内に取得ログがあり、どの表も最後の回が成功している（Search Console は直近の数字が1日の中でも変わり、新しい日が入る時刻も決まっていないので、1時間たてば取り直す。2026-11-30 利用者の決定）。取り終えていれば、同じ数を取り直さない。GA4 は押したら毎回取り直す。Buffer は、今日の取得ログが無いか最後の回が失敗しているときだけ取り直す（Buffer が数字を新しくするのは1日1回で、回数の枠を LogiShift の投稿と分け合うため。2026-12-09 利用者の決定）（今日の途中の数字を出し、新しくするのは「更新」を押したときだけにしたため。2026-12-01 利用者の決定）。GA4 は、今日を取ったあとに、続けて別の回で昨日を取り直す（2026-12-06 利用者の決定。昨日の数字も遅れて入るので、1日の初めの回だけでは、その日のうちは昨日が少ないまま残った）。終わった回数は、今日を取り終えた所と、昨日を取り終えた所で1回ずつ増える。頼むソースは、SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare、GA4 の画面は GA4。
   - 顧客・ソースごとに、動かす取り込みは1つまで（そのソースが取り込み中なら、重ねて始めない）。ソースどうしは待たない（Search Console の初回のような長い取り込みの間も、Cloudflare は10分ごとに取れる）。数えるのは API の1つのプロセスの中だけ（uvicorn は1プロセスで動かす）。
 - `GET /api/sync` は、その顧客の取り込み中のソースと、ソースごとの取り込みが終わった回数。画面は、取り込み中のあいだ3秒ごとに聞く（2026-12-01 利用者の決定。初めは10秒ごとで、終わってから数字が出るまで最大10秒遅れた）。SEO の画面は Search Console・Bing、アクセスの画面は Cloudflare、GA4 の画面は GA4 の取り込みだけを見て、「取り込み中…」を出し、終わった回数が前の応答から変わったら数字を読み直す（2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、Cloudflare の取り込みでも SEO の画面に出ていた）。画面を開いて初めの応答の回数は、数え始めにする（読み直さない）。API を再起動すると回数は0に戻るので、増えたときに限らず、変わったら読み直す。
   - 初めは、取り込み中のソースが無くなったら読み直していた。GA4 の「更新」で今日のあとに昨日を取るようにしたとき、今日を取り終えた所で読み直すために、終わった回数を返すようにした（2026-12-06 利用者の決定。取り込み中のままでは、昨日を取り終えるまで今日の数字が出なかった）。
@@ -388,6 +388,15 @@ uv run python -m glance.sync --months 16     # Search Console の過去分（16�
   - `landing` は、そこから入ったランディングページ（選んだサイト。`/rows?kind=landing` の行と同じ形）。
   - 期間にセッションが無ければ 404。
 - デモの数は、サイト・日付から決まる（同じ条件なら同じ数）。言語のフィルターと「ランディングページなしを除く」は、言語・ランディングページなしの割合で数を減らして表す。`data_until` は前日。
+
+### 6.8 SNS（`GET /api/sns…`）とデモ（`GET /api/demo/sns…`）
+
+2026-12-09 にデモと本物を作った。画面と取り込みの設計は [sns_design.md](sns_design.md)、取り込みは [data_sources.md](data_sources.md) §9。
+
+- `GET /api/sns`（デモは `/api/demo/sns`）: 全サイトの様子（カード・投稿日ごとの推移・投稿の表）。`network`（`all`・`x`・`threads`）と、SEO と同じ `period`（既定は28日間）・`compare`・`shift`・`start`・`end`。出すサイトは Buffer を紐づけたサイトの全部（X・Threads を選んでも外さない。その SNS の投稿の無いサイトは 0）。投稿の表は、サイトごとに表示の多い順に100件。`data_until` は、最後に成功した Buffer の取り込みの日の前日（取り込みが止まっていれば、止まった日で終わる）。まだ1度も成功していなければ `null`（画面は「まだ取り込んでいない」と出す）。
+- `GET /api/sns/posts/item?id=…`（デモは `/api/demo/sns/posts/item`）: 投稿の行を押したときの中身（投稿・記事への流入の日ごと・同じ記事のもう片方の SNS の投稿）。無い投稿・ほかの顧客の投稿は 404。
+- 記事への流入: 投稿の本文の URL の `utm_source`（`x`・`threads`）と `utm_medium=social` と、記事のパスが一致する GA4 の UTM の表（`ga4_utm_device`）のセッションを、投稿の日から14日（`data_until` まで）足す。同じ記事を同じ SNS に2回以上送ったときは、次に送った日の前日で切る（二重に数えない）。GA4 を紐づけていないサイト・UTM の無い投稿は `null`。
+- 組み立ては `glance/sns/build.py`（本物とデモで共通）。本物は `glance/sns/service.py`（取り込んだ `buffer_posts` と GA4 の表から）、デモは `glance/sns/demo.py`（サイト・日から決まる。DB・Buffer・GA4 には触れない）。
 
 ## 7. 画面（Next.js）
 

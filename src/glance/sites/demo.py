@@ -1,12 +1,16 @@
 """デモのサイト設定のダミー（screen_design.md §4・§6、technical_design.md §6.4）。
 
 サイトは「デモサイト A〜E」。Search Console・Bing・Cloudflare を紐づけ済みにする（Bing のキー・Cloudflare のトークンは1つずつ）。
+Buffer（SNS の画面）は、SNS のデモ（glance/sns/demo.py）と同じく A〜C だけを紐づけ、D・E は「連携なし」の例にする。
 「デモサイト F」は、まだ追加していない GA4 のプロパティで、Search Console のサイトが見つからない例。
 ドメインの .example は、例のために取ってあるもので実在しない。DB・Google・Bing・利用者のデータには触れない。
 """
 
+from glance.buffer.client import Organization
+from glance.buffer.routes import organization_targets
 from glance.errors import site_not_found
 from glance.google.fake import DEMO_SITES, demo_domain
+from glance.keys import SavedKey, plain_targets
 
 NOT_ADDED = ("900000006", "デモサイト F")
 
@@ -18,12 +22,22 @@ _DOMAINS = {pid: demo_domain(name) for pid, name in [*DEMO_SITES, NOT_ADDED]}
 GSC_SITES = [f"sc-domain:{_DOMAINS[pid]}" for pid, _ in DEMO_SITES] + ["https://blog.demo-a.example/"]
 
 # 保存済みの Bing のキー（名前と末尾4文字だけ）と、そのキーで見られるサイト
-BING_KEYS = [{"id": 1, "name": "デモのキー", "last4": "demo"}]
-BING_SITES = [f"https://{_DOMAINS[pid]}/" for pid, _ in DEMO_SITES]
+BING_KEYS = [SavedKey(id=1, name="デモのキー", last4="demo")]
+BING_TARGETS = plain_targets(f"https://{_DOMAINS[pid]}/" for pid, _ in DEMO_SITES)
 
 # 保存済みの Cloudflare の API トークンと、そのトークンで見られるドメイン（ゾーン）。紐づけていないドメインも1つ置く
-CLOUDFLARE_TOKENS = [{"id": 1, "name": "デモのトークン", "last4": "demo"}]
-CLOUDFLARE_ZONES = [_DOMAINS[pid] for pid, _ in DEMO_SITES] + ["demo-shop.example"]
+CLOUDFLARE_TOKENS = [SavedKey(id=1, name="デモのトークン", last4="demo")]
+CLOUDFLARE_TARGETS = plain_targets([*(_DOMAINS[pid] for pid, _ in DEMO_SITES), "demo-shop.example"])
+
+# 保存済みの Buffer の API キーと、そのキーで見られる組織（画面に出す名前は、本物と同じく名前と中の SNS で作る）。
+# 紐づけていない組織も1つ置く
+BUFFER_KEYS = [SavedKey(id=1, name="デモのキー", last4="demo")]
+_BUFFER_LINKED = {
+    "デモサイト A": Organization("demo-org-a", "デモサイト A の組織", ("threads", "twitter")),
+    "デモサイト B": Organization("demo-org-b", "デモサイト B の組織", ("threads", "twitter")),
+    "デモサイト C": Organization("demo-org-c", "デモサイト C の組織", ("twitter",)),
+}
+BUFFER_TARGETS = organization_targets([*_BUFFER_LINKED.values(), Organization("demo-org-other", "デモの別の組織", ("threads",))])
 
 
 def sites() -> list[dict]:
@@ -38,6 +52,8 @@ def sites() -> list[dict]:
                 "bing_key_id": 1,
                 "cloudflare_zone": _DOMAINS[pid],
                 "cloudflare_token_id": 1,
+                "buffer_organization": _BUFFER_LINKED[name].id if name in _BUFFER_LINKED else None,
+                "buffer_key_id": 1 if name in _BUFFER_LINKED else None,
             },
         }
         for i, (pid, name) in enumerate(DEMO_SITES)

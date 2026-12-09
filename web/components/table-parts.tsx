@@ -39,6 +39,8 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 const LIMIT = 20; // 初めに出す件数。「もっと見る」で API が返した全部（100件まで）
+// いくつかのサイトの行を合わせる表（SEO のクエリ・ページ、SNS の投稿）の「もっと見る」の上限。API はサイトごとに上位100件を返す
+export const MAX_ROWS = 100;
 
 // 上位20件と「もっと見る」
 export function useExpand<T>(rows: T[]) {

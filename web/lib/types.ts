@@ -4,17 +4,23 @@ export type Me = { email: string };
 
 // 画面を開いたときの取り込み（POST・GET /api/sync）。この顧客の、取り込みが動いているソースと、ソースごとの
 // 取り込みが終わった回数（API を起動してから。GA4 の「更新」は、今日を取り終えた所と昨日を取り終えた所で1回ずつ増える）
-export type SyncSource = "gsc" | "bing" | "cloudflare" | "ga4";
+export type SyncSource = "gsc" | "bing" | "cloudflare" | "ga4" | "buffer";
 export type SyncStatus = { running: SyncSource[]; finished: Record<SyncSource, number> };
 
-// Search Console・Bing・Cloudflare の紐づけ先と、Bing・Cloudflare で使うキー・トークン。紐づけていないものは null
+// Search Console・Bing・Cloudflare・Buffer の紐づけ先と、Bing・Cloudflare・Buffer で使うキー・トークン。紐づけていないものは null
 export type SiteLinks = {
   gsc_site_url: string | null;
   bing_site_url: string | null;
   bing_key_id: number | null;
   cloudflare_zone: string | null; // Cloudflare（アクセスの画面）のドメイン
   cloudflare_token_id: number | null;
+  buffer_organization: string | null; // Buffer（SNS の画面）の組織の ID
+  buffer_key_id: number | null;
 };
+
+// 紐づけ先の1つ（Bing・Cloudflare・Buffer のキーで見られるもの）。value を紐づけ先として保存し、画面には label を出す
+// （Bing・Cloudflare はどちらも同じ。Buffer は組織の ID と、名前と中の SNS）
+export type LinkTarget = { value: string; label: string };
 
 export type Site = {
   id: number;
@@ -125,6 +131,56 @@ export type Seo = {
   compare: Span | null; // 比べないときは null
   data_until: string | null; // 取り込んだ数字がある最終日。まだ何も取り込んでいなければ null
   sites: SeoSite[];
+};
+
+// SNS（Buffer の投稿。docs/01_design/sns_design.md §3）。本物（/api/sns…）とデモ（/api/demo/sns…）は同じ形。
+// 数字はどれも、その期間に送った投稿の今の値（投稿ごとに最新の値だけを持つ）。時刻は ISO 形式
+export type SnsNetwork = "x" | "threads";
+export type SnsNetworkFilter = "all" | SnsNetwork;
+// views は表示（X のインプレッションと Threads の閲覧数）。inflow は記事への流入（GA4 のセッション）で、
+// 数えられる投稿（UTM あり・GA4 連携あり）が1つも無ければ null
+export type SnsTotals = { posts: number; views: number; reactions: number; comments: number; inflow: number | null };
+export type SnsDay = SnsTotals & { date: string };
+// clicks は X だけ、quotes は Threads だけ（もう片方は null）。url は X・Threads の投稿の URL（デモは null）
+export type SnsPost = {
+  id: string;
+  network: SnsNetwork;
+  sent_at: string;
+  text: string;
+  path: string | null;
+  url: string | null;
+  views: number;
+  reactions: number;
+  comments: number;
+  reposts: number;
+  clicks: number | null;
+  quotes: number | null;
+  inflow: number | null;
+};
+export type SnsSite = {
+  site_id: number;
+  name: string;
+  totals: SnsTotals;
+  compare_totals: SnsTotals | null;
+  daily: SnsDay[];
+  compare_daily: SnsDay[] | null;
+  posts: SnsPost[]; // 表示の多い順に100件
+};
+export type Sns = {
+  network: SnsNetworkFilter;
+  period: Span;
+  compare: Span | null;
+  data_until: string | null;
+  sites: SnsSite[];
+};
+// 投稿の行を押したときの中身。inflow_daily は投稿の日からの記事への流入（数えられなければ null）。
+// sibling は、同じ記事をもう片方の SNS に送った投稿
+export type SnsPostItem = {
+  site_id: number;
+  site_name: string;
+  post: SnsPost;
+  inflow_daily: { date: string; sessions: number }[] | null;
+  sibling: SnsPost | null;
 };
 
 // アクセス（Cloudflare のリクエスト。docs/01_design/technical_design.md §6.6）。本物（/api/access…）とデモ（/api/demo/access…）は同じ形。

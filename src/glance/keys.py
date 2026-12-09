@@ -1,12 +1,12 @@
-"""API キー・トークン（Bing の API キー、Cloudflare の API トークン）の共通の部品（technical_design.md §6.4）。
+"""API キー・トークン（Bing の API キー、Cloudflare の API トークン、Buffer の API キー）の共通の部品（technical_design.md §6.4）。
 
-どちらも、顧客ごとに名前を付けて暗号化して持ち、画面には名前と末尾4文字だけを出し、サイトごとにどれを使うか選ぶ。
-表は別々（bing_keys・cloudflare_tokens）だが、扱いは同じなので、API（一覧・保存・入れ直し・紐づけ先の一覧）と、
+どれも、顧客ごとに名前を付けて暗号化して持ち、画面には名前と末尾4文字だけを出し、サイトごとにどれを使うか選ぶ。
+表は別々（bing_keys・cloudflare_tokens・buffer_keys）だが、扱いは同じなので、API（一覧・保存・入れ直し・紐づけ先の一覧）と、
 取り込みでの取り出しはここで1つにする（2026-11-29 利用者の決定。初めは Bing の処理を写して Cloudflare の処理を作っていた）。
-ソースごとに違うのは、使えるか確かめる方法と、紐づけ先（サイト・ドメイン）の一覧の取り方だけ（KeySource）。
+ソースごとに違うのは、使えるか確かめる方法と、紐づけ先（サイト・ドメイン・組織）の一覧の取り方だけ（KeySource）。
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from glance.auth.crypto import TokenCipher
 from glance.auth.deps import CurrentUser, Db
-from glance.db.models import BingKey, CloudflareToken, Site
+from glance.db.models import BingKey, BufferKey, CloudflareToken, Site
 from glance.errors import AppError
 from glance.ids import IdPath
 
@@ -24,8 +24,20 @@ KeyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 Secret = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=200)]
 LAST_CHARS = 4  # 画面に出す末尾の文字数
 
-KeyModel = type[BingKey] | type[CloudflareToken]
-SavedKeyRow = BingKey | CloudflareToken
+KeyModel = type[BingKey] | type[CloudflareToken] | type[BufferKey]
+SavedKeyRow = BingKey | CloudflareToken | BufferKey
+
+
+class Target(BaseModel):
+    """紐づけ先の1つ。value を紐づけ先として持ち、画面には label を出す（Bing・Cloudflare は同じ。Buffer は組織の ID と名前）。"""
+
+    value: str
+    label: str
+
+
+def plain_targets(values: Iterable[str]) -> list[Target]:
+    """値をそのまま名前にした紐づけ先（Bing のサイトの URL・Cloudflare のドメイン）。"""
+    return [Target(value=v, label=v) for v in values]
 
 
 @dataclass(frozen=True)
@@ -35,7 +47,7 @@ class KeySource:
     noun: str  # 「キー」「トークン」
     target_label: str  # 紐づけ先の呼び方（「Bing のサイト」「ドメイン」）
     verify: Callable[[Request, str], Awaitable[None]]  # 使えるか確かめる（使えなければ AppError）
-    targets: Callable[[Request, str], Awaitable[list[str]]]  # 紐づけ先の一覧（サイトの URL・ドメイン）
+    targets: Callable[[Request, str], Awaitable[list[Target]]]  # 紐づけ先の一覧（サイトの URL・ドメイン・組織）
 
 
 class SavedKey(BaseModel):
@@ -72,7 +84,7 @@ async def tenant_key(db: Db, source: KeySource, tenant_id: int, key_id: int) -> 
     return key
 
 
-async def key_targets(request: Request, source: KeySource, key: SavedKeyRow) -> list[str]:
+async def key_targets(request: Request, source: KeySource, key: SavedKeyRow) -> list[Target]:
     return await source.targets(request, key_cipher(request).decrypt(key.secret_encrypted))
 
 
@@ -81,7 +93,7 @@ async def link_key_id(db: Db, request: Request, source: KeySource, tenant_id: in
     if key_id is None:
         raise AppError(400, "key_required", f"{source.label}を選んでください")
     key = await tenant_key(db, source, tenant_id, key_id)
-    if target not in await key_targets(request, source, key):
+    if target not in [t.value for t in await key_targets(request, source, key)]:
         raise AppError(400, "unknown_target", f"この{source.noun}で見られない{source.target_label}です")
     return key.id
 
@@ -137,6 +149,19 @@ def add_key_routes(router: APIRouter, path: str, targets_path: str, source: KeyS
         return saved_key(key)
 
     @router.get(f"{path}/{{key_id}}/{targets_path}")
-    async def targets(key_id: IdPath, request: Request, db: Db, user: CurrentUser) -> list[str]:
+    async def targets(key_id: IdPath, request: Request, db: Db, user: CurrentUser) -> list[Target]:
         """このキー・トークンで見られる紐づけ先。"""
         return await key_targets(request, source, await tenant_key(db, source, user.tenant_id, key_id))
+
+
+def add_demo_key_routes(router: APIRouter, path: str, targets_path: str, keys: list[SavedKey], targets: list[Target]) -> None:
+    """デモの、キー・トークンの一覧と紐づけ先の一覧の API を足す（path は /demo/bing/keys など。ログイン不要で、ダミーを返すだけ。
+    設定のデモは見るだけなので、保存・入れ直しの API は無い）。"""
+
+    @router.get(path)
+    async def demo_keys() -> list[SavedKey]:
+        return keys
+
+    @router.get(f"{path}/{{key_id}}/{targets_path}")
+    async def demo_targets(key_id: int) -> list[Target]:
+        return targets

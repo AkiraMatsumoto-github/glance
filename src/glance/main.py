@@ -17,6 +17,8 @@ from glance.access.routes import router as access_router
 from glance.auth.routes import router as auth_router
 from glance.bing.client import BingClient
 from glance.bing.routes import router as bing_router
+from glance.buffer.client import BufferClient
+from glance.buffer.routes import router as buffer_router
 from glance.clients import build_clients
 from glance.cloudflare.client import CloudflareClient
 from glance.cloudflare.routes import router as cloudflare_router
@@ -31,6 +33,7 @@ from glance.realtime.service import SITE_TIMEOUT_SECONDS
 from glance.seo.routes import router as seo_router
 from glance.sites.links import router as links_router
 from glance.sites.routes import router as sites_router
+from glance.sns.routes import router as sns_router
 from glance.sync.auto import create_auto_sync
 from glance.sync.auto import router as sync_router
 
@@ -76,6 +79,7 @@ def create_app(
     realtime_timeout: float = SITE_TIMEOUT_SECONDS,
     bing_client: BingClient | None = None,
     cloudflare_client: CloudflareClient | None = None,
+    buffer_client: BufferClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]
     settings.check()
@@ -93,12 +97,13 @@ def create_app(
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
     # 暗号化（フェイクモードで鍵がないときは None）と、外の API のクライアント（フェイクモードではダミー。glance/clients.py）。
-    # テストは、Google・Bing・Cloudflare のクライアントを差し替える
+    # テストは、Google・Bing・Cloudflare・Buffer のクライアントを差し替える
     clients = build_clients(settings)
     app.state.cipher = clients.cipher
     app.state.google_factory = google_factory or clients.google_factory
     app.state.bing_client = bing_client or clients.bing
     app.state.cloudflare_client = cloudflare_client or clients.cloudflare
+    app.state.buffer_client = buffer_client or clients.buffer
     app.state.sitemap_fetcher = clients.sitemap
     app.state.realtime_timeout = realtime_timeout
     # 画面を開いたときの取り込み（glance/sync/auto.py）
@@ -138,10 +143,12 @@ def create_app(
     app.include_router(links_router)
     app.include_router(bing_router)
     app.include_router(cloudflare_router)
+    app.include_router(buffer_router)
     app.include_router(realtime_router)
     app.include_router(seo_router)
     app.include_router(ga4_router)
     app.include_router(access_router)
+    app.include_router(sns_router)
     app.include_router(sync_router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)

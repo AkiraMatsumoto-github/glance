@@ -170,3 +170,16 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
   - 上限に当たったら、15秒・30秒・60秒…と待ってやり直す（5回まで）。同時に Cloudflare を呼ぶのは4つまで（サイトをまたいで）。
   - 取得ログ（`sync_runs`）は、ソース `cloudflare`、表 `cf_day`・`cf_hour`・`radar_bots`。
   - 手で取るときは `python -m glance.sync --source cloudflare`。
+
+## 9. Buffer（SNS の画面。2026-12-09 に作った）
+
+SNS の画面（[sns_design.md](sns_design.md)）の取り元。取り込みは `glance/sync/buffer.py`、API の呼び出しは `glance/buffer/client.py`、貯める表は [database_design.md](database_design.md) §11。
+
+- **API**: GraphQL（`https://api.buffer.com`）。鍵は個人用の API キー（Buffer の Settings → API で作る）。投稿の数字は個人用のキーでしか読めない（アプリの認証（OAuth）では読めない）。キーは、Bing のキーと同じく、名前を付けて入れ、組織を選ぶ（サイト1つに組織1つ。組織の中の X・Threads の投稿を全部使う）。
+- **回数の上限**: アカウント全体で 15分150回・1日600回・30日でチャンネル数×1,000回（無料プラン。API キーを分けても枠は1つ）。LogiShift の記事告知の投稿と同じ枠を使う（[sns_design.md](sns_design.md) §7）。
+- **取り方**: `posts`（`status: [sent]`、`dueAt: { start }`、`dueAt` の新しい順）を、1ページ100件（上限）で `endCursor` をたどって読む。API の文書にある `startDate` は型に無く、渡すと0件になる（2026-12-09 に、API の型の情報と実際の呼び出しで確かめた）。組織の一覧は `account.organizations`、中の SNS は `channels(input: {organizationId})`（組織の中に入れて聞くと断られる）。
+- **いつ・どこまで**: 画面を開いたときに、紐づけごとに1日1回。送信から14日以内の投稿を読み直し、投稿ごとに最新の値で書き換える（14日を過ぎた投稿は、そのときの値のまま）。初めては3ヶ月前の月初から。間が空いたとき（画面を開かなかった・失敗が続いた）は、前に取り込んだ日から読む（その間に送った投稿を抜かさない。2026-12-09 のレビューの対応）。読むページの上限（100ページ＝1万件）に達したら、取得ログの `note` に残す。「更新」は、今日の取り込みが失敗している・まだのときだけ取り直す（technical_design.md §6.5）。
+- **取り込む投稿**: X（Buffer の `twitter`）と Threads だけ。表示は、X は `impressions`、Threads は `views`。クリック（`clicks`）は X だけ、引用（`quotes`）は Threads だけ。Buffer 経由にする前に直接送った投稿も返る（LogiShift の Threads は 2026-11-06 から）。
+- **記事への流入**: 本文の初めの URL から、記事のパスと `utm_source` を取り出して持つ。GA4 の UTM の表と合わせて数える（technical_design.md §6.8）。
+- 取得ログ（`sync_runs`）は、ソース `buffer`、表 `buffer_posts`。手で取るときは `python -m glance.sync --source buffer`。
+
