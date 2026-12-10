@@ -139,7 +139,7 @@ export function SummaryCards<S extends { site_id: number; name: string }>({
           />
           <span className="text-xs text-ink-3">選んだ {selected.length} サイト</span>
         </div>
-        <div className="mt-3 flex flex-wrap items-end gap-x-10 gap-y-3">{total}</div>
+        <div className="mt-3 flex flex-wrap items-start gap-x-10 gap-y-3">{total}</div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
