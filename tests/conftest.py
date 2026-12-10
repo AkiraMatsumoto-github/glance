@@ -161,7 +161,7 @@ async def logged_in(client: AsyncClient) -> AsyncClient:
 
 
 def make_syncer(
-    app: FastAPI, now: datetime, *, gsc_months: int | None = None, allowed_emails: list[str] | None = None
+    app: FastAPI, now: datetime, *, months: int | None = None, allowed_emails: list[str] | None = None
 ) -> Syncer:
     """テスト用の取り込み（アプリと同じクライアント・ダミーのサイトマップ）。now は取り込みの「今」。"""
     return Syncer(
@@ -174,7 +174,7 @@ def make_syncer(
         now,
         sitemap_fetcher=FakeSitemapFetcher(),
         allowed_emails=app.state.settings.allowed_email_list if allowed_emails is None else allowed_emails,
-        gsc_months=gsc_months,
+        months=months,
     )
 
 

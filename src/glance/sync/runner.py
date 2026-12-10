@@ -43,18 +43,18 @@ class Syncer:
         *,
         sitemap_fetcher: SitemapFetcher,
         allowed_emails: list[str],
-        gsc_months: int | None = None,
+        months: int | None = None,
         report: Callable[[Outcome], None] = lambda _o: None,
     ) -> None:
-        """now は取り込みの「今」。Search Console・Bing・GA4・Buffer は今日（日本時間）、Cloudflare は今の時までを取る。"""
+        """now は取り込みの「今」。Search Console・Bing・GA4・Buffer は今日（日本時間）、Cloudflare は今の時までを取る。
+        months は、Search Console・GA4 の過去分を、その月数前の月初から取るとき（コマンドの --months。gsc.py・ga4.py）。"""
         self._sessions = sessionmaker
         self._report = report
         log = SyncLog(sessionmaker, report)
         today = now.astimezone(JST).date()
-        self._ga4 = Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails)
+        self._ga4 = Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails, months)
         self._sources: dict[Source, GscSync | BingSync | CloudflareSync | Ga4Sync | BufferSync] = {
-            # gsc_months: Search Console の過去分を、その月数前の月初から取る（コマンドの --months。gsc.py）
-            "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, gsc_months),
+            "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, months),
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
             "cloudflare": CloudflareSync(sessionmaker, log, cloudflare_client, cipher, now),
             "ga4": self._ga4,

@@ -510,7 +510,7 @@ Search Console・Bing の取り込みは、ログイン中に画面を開いた�
 | 新しいコードを出す | 手元で `scripts/deploy_prod.sh`（main に push してから） |
 | ログインできる人を足す・外す | `EDITOR=nano sudoedit /etc/glance/glance.env` の `GLANCE_ALLOWED_EMAILS` → `sudo systemctl restart glance-api` |
 | 取り込みの失敗を見る | `journalctl -u glance-api --since today --no-pager \| grep 取り込み`（失敗だけが出る。成否は DB の取得ログ `sync_runs` にも残る） |
-| 取り込みを動かす | 画面を開く（Search Console・Bing は今日まだの紐づけだけ、Cloudflare は前に取ってから10分たったものだけ取る）。同じ日に取り直すとき・表ごとの結果を見たいときは、§6.2 の `glance_run -m glance.sync`（`--site <サイト ID>`・`--source gsc`（`bing`・`cloudflare` も）で絞れる。Search Console の過去分は `--months 16`。新しいサイトは3ヶ月前の月初からしか取らないため）。SEO・アクセスの画面に「取り込み中…」が出ているあいだは、そのソースを動かさない（同じ表を重ねて取らない） |
+| 取り込みを動かす | 画面を開く（Search Console・Bing は今日まだの紐づけだけ、Cloudflare は前に取ってから10分たったものだけ取る）。同じ日に取り直すとき・表ごとの結果を見たいときは、§6.2 の `glance_run -m glance.sync`（`--site <サイト ID>`・`--source gsc`（`bing`・`cloudflare` も）で絞れる。Search Console・GA4 の過去分は `--months 16`（`--source ga4` で GA4 だけ）。新しいサイトは3ヶ月前の月初からしか取らないため）。SEO・アクセスの画面に「取り込み中…」が出ているあいだは、そのソースを動かさない（同じ表を重ねて取らない） |
 | API のログを見る | `journalctl -u glance-api -n 100 --no-pager` |
 | 暗号化の鍵を入れ替える | [技術設計書](../docs/01_design/technical_design.md) §5 の手順。コマンドは §6.2 の `glance_run -m glance.rekey` |
 

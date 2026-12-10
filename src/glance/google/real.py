@@ -54,6 +54,8 @@ from glance.http import ERROR_MESSAGE_MAX, TIMEOUT_SECONDS
 PV, UU, KEY_EVENTS, EVENTS = "screenPageViews", "activeUsers", "keyEvents", "eventCount"
 
 GSC_SITES_URL = "https://www.googleapis.com/webmasters/v3/sites"
+# gRPC（GA4 の API）は、HTTP の 429（呼びすぎ）を 503（ServiceUnavailable）にして返す。そのときの中身の始まり
+TOO_MANY_REQUESTS = "429:"
 
 
 def make_credentials(refresh_token: str, client_id: str, client_secret: str) -> Credentials:
@@ -112,6 +114,10 @@ class RealGoogleClient:
             api_errors.InternalServerError,
             api_errors.RetryError,
         ) as e:
+            # 503 の中身が 429 なら呼びすぎなので、上限として待ってやり直す（2026-12-10、GA4 の過去分を5サイト並べて取って
+            # 当たり、やり直さずに止まった）
+            if isinstance(e, api_errors.ServiceUnavailable) and e.message.startswith(TOO_MANY_REQUESTS):
+                raise GoogleQuotaExceeded() from e
             # Search Console（_gsc）と同じく、Google に届かない・Google 側のエラーはまとめて扱う
             raise GoogleUnavailable(f"{type(e).__name__}: {e}") from e
 

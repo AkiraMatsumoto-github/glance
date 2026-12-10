@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from glance.ga4_data import OTHER
-from glance.google.client import Ga4Match, Ga4Report, Ga4ReportRow
+from glance.google.client import Ga4Match, Ga4Report, Ga4ReportRow, GoogleUnavailable
 from glance.google.fake import FakeGoogleClient
 from glance.jst import JST
 from glance.sync import ga4
@@ -310,3 +310,61 @@ async def test_new_table_is_filled_from_first_range(app: FastAPI, logged_in: Asy
     [totals, *_rest] = await make_syncer(app, at_noon(TODAY)).run({"ga4"})
     assert totals.start == months_ago(TODAY, 0)
     assert db_query(database_url, "SELECT min(date) FROM ga4_audience") == [(months_ago(TODAY, 0),)]
+
+class CountingDays(FakeGoogleClient):
+    """全体の表で、どの日を頼んだかを数える。since より前の日は、数字が無い（サイトを始める前）。fail_on の日は失敗する。"""
+
+    def __init__(self) -> None:
+        super().__init__(latency=(0, 0))
+        self.days: list[date] = []
+        self.since = date.min
+        self.fail_on: date | None = None
+
+    async def ga4_report(
+        self, property_id: str, day: date, dimensions: list[str], metrics: list[str], match: Ga4Match | None, offset: int, limit: int
+    ) -> Ga4Report:
+        if dimensions == TOTALS.dims and offset == 0:
+            self.days.append(day)
+        if day == self.fail_on:
+            raise GoogleUnavailable("down")
+        if day < self.since:
+            return Ga4Report(rows=[], row_count=0, other_row=False)
+        return await super().ga4_report(property_id, day, dimensions, metrics, match, offset, limit)
+
+
+def days_between(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+@pytest.mark.parametrize("google", [CountingDays()])
+async def test_sync_months_fills_only_missing_past_days(
+    app: FastAPI, logged_in: AsyncClient, google: CountingDays, database_url: str
+) -> None:
+    google.since = date(2026, 10, 15)  # サイトを始めた日。その前は GA4 に数字が無い
+    await add_site(logged_in, "900000001")
+    await make_syncer(app, at_noon(TODAY)).run({"ga4"})  # 初めは今月の月初（11月1日）から（テストの設定）
+    past = make_syncer(app, at_noon(TODAY), months=2)
+
+    # 過去分（コマンドの --months）: 2ヶ月前の月初（9月1日）から古い順に取る。途中（10月10日）で失敗したら、そこで止める
+    google.days.clear()
+    google.fail_on = date(2026, 10, 10)
+    assert all(o.error is not None for o in await past.run({"ga4"}))
+    assert google.days == days_between(date(2026, 9, 1), date(2026, 10, 10))
+
+    # もう一度流すと、止まった日から取る（数字の無かった9月1日〜10月9日は、取得ログで取り終えているので聞き直さない）。
+    # ふだんの分は、同じ日の2回目なので今日だけ
+    google.days.clear()
+    google.fail_on = None
+    assert all(o.error is None for o in await past.run({"ga4"}))
+    assert google.days == [*days_between(date(2026, 10, 10), date(2026, 10, 31)), TODAY]
+    for t in DAILY_TABLES:
+        assert db_query(database_url, f"SELECT min(date), count(DISTINCT date) FROM {t.name}") == [
+            (date(2026, 10, 15), (TODAY - date(2026, 10, 15)).days + 1)
+        ], t.name
+    # 1時間ごとの表は、過去分を取らない（昨日までの14日と今日だけ）
+    assert db_query(database_url, "SELECT count(DISTINCT hour) FROM ga4_hourly") == [(15 * 24,)]
+
+    # 取り終えたら、もう過去の日は聞かない（2026-12-10 利用者の依頼。初めは数字の無い日を、流すたびに聞き直していた）
+    google.days.clear()
+    assert all(o.error is None for o in await past.run({"ga4"}))
+    assert google.days == [TODAY]

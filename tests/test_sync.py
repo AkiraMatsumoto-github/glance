@@ -206,15 +206,18 @@ async def test_sync_resumes_after_empty_period(app: FastAPI, google: NoDataUntil
 
 
 class CountingDays(FakeGoogleClient):
-    """gsc_site の表で、どの日を頼んだかを数える。"""
+    """gsc_site の表で、どの日を頼んだかを数える。since より前の日は、数字が無い（サイトを始める前）。"""
 
     def __init__(self) -> None:
         super().__init__(latency=(0, 0))
         self.days: list[date] = []
+        self.since = date.min
 
     async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
         if dimensions == ["date", "country", "device"]:
             self.days.append(start)
+        if start < self.since:
+            return []
         return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
 
 
@@ -223,21 +226,26 @@ async def test_sync_months_fills_only_missing_past_days(
     app: FastAPI, google: CountingDays, logged_in: AsyncClient, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(gsc, "MAX_MONTHS", 3)
+    google.since = date(2026, 8, 10)  # サイトを始めた日。その前は Search Console に数字が無い
     await linked_site(logged_in)
     await syncer(app).run({"gsc"})  # 初めは2ヶ月前の月初（9月1日）から
     assert db_query(database_url, "SELECT min(date) FROM gsc_site") == [(date(2026, 9, 1),)]
-    db_query(database_url, "DELETE FROM gsc_site WHERE date = '2026-09-10'")  # 途中が欠けた日
     google.days.clear()
 
-    # 過去分（コマンドの --months）: 3ヶ月前の月初（8月1日）から、数字の無い日と、ふだんの直近の分だけを取る
-    past = make_syncer(app, at_noon(TODAY), gsc_months=3)
+    # 過去分（コマンドの --months）: 3ヶ月前の月初（8月1日）から、まだ取っていない日と、ふだんの直近の分だけを取る
+    past = make_syncer(app, at_noon(TODAY), months=3)
     assert all(o.error is None for o in await past.run({"gsc"}))
     august = [date(2026, 8, 1) + timedelta(days=i) for i in range(31)]
     recent = [TODAY - timedelta(days=3) + timedelta(days=i) for i in range(4)]
-    assert google.days == [*august, date(2026, 9, 10), *recent]
+    assert google.days == [*august, *recent]
     assert db_query(database_url, "SELECT min(date), count(DISTINCT date) FROM gsc_site") == [
-        (date(2026, 8, 1), (TODAY - date(2026, 8, 1)).days + 1)
+        (date(2026, 8, 10), (TODAY - date(2026, 8, 10)).days + 1)
     ]
+
+    # もう一度流しても、数字の無かった日（8月1日〜9日）は聞き直さない（取得ログで取り終えている。2026-12-10 利用者の依頼）
+    google.days.clear()
+    assert all(o.error is None for o in await past.run({"gsc"}))
+    assert google.days == recent
 
 
 # --- GET /api/seo ----------------------------------------------------------------------------

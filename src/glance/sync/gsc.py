@@ -3,7 +3,8 @@
 - 表ごとに「取得済みの最終日の3日前」から今日までを、1日ずつ取り直して上書きする。初めては3ヶ月前の月初から。
   1日分は、消してから入れ直す（取り直しで消えた行も消える）。途中で失敗したら、その表はそこで止める
   （次回は、取得済みの最終日から続ける）。少ないクエリは、月の数字が確定した後（翌月8日以降）に整理する。
-- 過去分: months を渡すと（コマンドの --months）、その月数前の月初から、まだ数字の無い日も取る（16ヶ月前まで）。
+- 過去分: months を渡すと（コマンドの --months）、その月数前の月初から、まだ取っていない日も取る（16ヶ月前まで。数字のある日と、
+  取得ログで取り終えた日（数字が無かった日も）は取り直さない）。
 - サイトマップ: Search Console に登録したサイトマップを読み、載っている URL（パス）を入れ替える（インデックスの目安に使う）。
 """
 
@@ -22,9 +23,11 @@ from glance.sync.common import (
     FIRST_MONTHS,
     Outcome,
     SyncLog,
+    asked_days,
     error_text,
     insert_rows,
     last_fetched,
+    missing_past_days,
     months_ago,
     resume_from,
     span_days,
@@ -149,7 +152,7 @@ class GscSync:
 
     async def _days(self, site_id: int, model: GscModel, table: str) -> list[date]:
         """取る日（古い順）。ふだんは _start から今日まで。過去分を取るときは、months ヶ月前の月初から
-        _start の前の日までのうち、まだ数字の無い日も足す（取得済みの日は取り直さない）。"""
+        _start の前の日までのうち、まだ取っていない日も足す（数字のある日と、取得ログで取り終えた日は取り直さない）。"""
         start = await self._start(site_id, model, table)
         days = span_days(start, self._today)
         if self._months is None:
@@ -161,7 +164,8 @@ class GscSync:
                     select(model.date).where(model.site_id == site_id, model.date >= oldest, model.date < start).distinct()
                 )
             )
-        return [d for d in span_days(oldest, start - timedelta(days=1)) if d not in have] + days
+            have |= await asked_days(db, site_id, table, oldest, start)
+        return missing_past_days(oldest, start, have) + days
 
     async def _table(self, site: Site, target: str, client: GoogleClient, table: str) -> Outcome:
         model, dims = GSC_TABLES[table]

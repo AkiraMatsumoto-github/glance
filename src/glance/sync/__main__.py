@@ -3,7 +3,7 @@
     uv run python -m glance.sync              # 紐づけた全サイトの GSC・Bing・Cloudflare・GA4・Buffer
     uv run python -m glance.sync --source bing
     uv run python -m glance.sync --site 1 --site 3
-    uv run python -m glance.sync --months 16  # Search Console の過去分（16ヶ月前の月初から、まだ数字の無い日）
+    uv run python -m glance.sync --months 16  # Search Console・GA4 の過去分（16ヶ月前の月初から、まだ取っていない日）
 
 ふだんは、ログイン中に画面を開いたときに API が取り込む（glance/sync/auto.py）。このコマンドは、手で取りたいとき・
 様子を見たいときに使う（表・期間・行数・成否を1行ずつ出す）。接続先と鍵は .env（GLANCE_DATABASE_URL・GLANCE_TOKEN_KEY など）から読む。
@@ -42,7 +42,7 @@ async def main(argv: list[str]) -> int:
         type=int,
         choices=range(1, MAX_MONTHS + 1),
         metavar=f"1〜{MAX_MONTHS}",
-        help="Search Console の過去分を取る。その月数前の月初から、まだ数字の無い日も取る（ふだんは初回が3ヶ月前から）",
+        help="Search Console・GA4 の過去分を取る。その月数前の月初から、まだ取っていない日も取る（ふだんは初回が3ヶ月前から）",
     )
     args = parser.parse_args(argv)
 
@@ -61,7 +61,7 @@ async def main(argv: list[str]) -> int:
         datetime.now(JST),
         sitemap_fetcher=clients.sitemap,
         allowed_emails=settings.allowed_email_list,
-        gsc_months=args.months,
+        months=args.months,
         report=_print,
     )
     sources = set(SOURCES) if args.source == "all" else {args.source}

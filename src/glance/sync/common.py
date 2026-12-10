@@ -14,7 +14,7 @@ from glance.db.models import Base, Site, SyncRun
 
 CHUNK = 1_000  # 1回の INSERT に入れる行数
 # 日ごとの表（Search Console・GA4）の取る範囲（data_sources.md §1・§6）
-FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。Search Console の過去分はコマンドの --months で取る）
+FIRST_MONTHS = 3  # 初めて取るときは3ヶ月前の月初から（2026-11-29 利用者の決定。Search Console・GA4 の過去分はコマンドの --months で取る）
 OVERLAP_DAYS = 3  # 直近は確定していないので、取得済みの最終日の3日前から取り直す
 
 
@@ -57,6 +57,24 @@ def resume_from(first: date, latest: date | None) -> date:
 def span_days(first: date, last: date) -> list[date]:
     """first から last までの日（last が前なら空）。"""
     return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+def missing_past_days(oldest: date, start: date, have: set[date]) -> list[date]:
+    """過去分（コマンドの --months）で足す日（古い順）。oldest から start の前の日までのうち、取得済み（have）でない日。"""
+    return [d for d in span_days(oldest, start - timedelta(days=1)) if d not in have]
+
+
+async def asked_days(db: AsyncSession, site_id: int, table: str, oldest: date, start: date) -> set[date]:
+    """oldest から start の前の日までのうち、前の取り込みで取り終えた日（取得ログの始まりから、取り終えた最後の日まで）。
+    数字が無かった日（サイトを始める前など）も入る。過去分を取るとき、そういう日を流すたびに聞き直さないため（2026-12-10
+    利用者の依頼）。取り込みは古い日から順に取り、範囲の中で頼まなかった日は、その前から取得済みの日なので、範囲を全部入れてよい。"""
+    runs = await db.execute(
+        select(SyncRun.start_date, SyncRun.end_date).where(
+            SyncRun.site_id == site_id, SyncRun.table_name == table, SyncRun.start_date < start, SyncRun.end_date >= oldest
+        )
+    )
+    last = start - timedelta(days=1)
+    return {d for first, end in runs for d in span_days(max(first, oldest), min(end, last))}
 
 
 @dataclass

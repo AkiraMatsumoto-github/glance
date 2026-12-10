@@ -62,7 +62,7 @@ Google・Bing を使わずに、ダミーの数字で動かすこともできる
    ```bash
    uv run python -m glance.sync                 # 連携した全サイトの Search Console・Bing・Cloudflare・GA4
    uv run python -m glance.sync --source bing   # Bing だけ（gsc・cloudflare・ga4 も選べる。--site <サイト ID> で絞れる）
-   uv run python -m glance.sync --months 16     # Search Console の過去分（初回は3ヶ月前からなので、それより前が要るとき）
+   uv run python -m glance.sync --months 16     # Search Console・GA4 の過去分（初回は3ヶ月前からなので、それより前が要るとき）
    ```
 
 **暗号化の鍵を入れ替えたとき**: `GLANCE_TOKEN_KEY` を「新しい鍵,古い鍵」にしてから `uv run python -m glance.rekey`。`--check` で 0件になったら古い鍵を外す（手順は technical_design.md §5）

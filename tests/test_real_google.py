@@ -102,6 +102,8 @@ async def test_events_by_count() -> None:
         (api_errors.PermissionDenied("no"), GooglePermissionDenied),
         (api_errors.NotFound("no"), GooglePermissionDenied),
         (api_errors.ResourceExhausted("quota"), GoogleQuotaExceeded),
+        # gRPC は HTTP の 429 を 503 にして返す（2026-12-10、GA4 の過去分を取って当たった形）
+        (api_errors.ServiceUnavailable("429:Too Many Requests"), GoogleQuotaExceeded),
         (api_errors.ServiceUnavailable("down"), GoogleUnavailable),
         (api_errors.DeadlineExceeded("slow"), GoogleUnavailable),
         (api_errors.Unauthenticated("expired"), ReauthRequired),

@@ -2,7 +2,8 @@
 
 - 日ごとの表は、「取得済みの最終日の3日前」から今日までを、1日ずつ取り直して上書きする（Search Console と同じ。初めては
   3ヶ月前の月初から）。1日分は、全部の表を GA4 から（並べて）取ってから、表ごとに消して入れ直す（表の間で同じ日がそろうように）。
-  途中で失敗したら、そこで止める（次回は、取得済みの最終日から続ける）。
+  過去分: months を渡すと（コマンドの --months）、その月数前の月初から、どれかの表でまだ取っていない日も取る（Search Console と
+  同じ。2026-12-10 利用者の依頼で、1年分を取るために足した）。途中で失敗したら、そこで止める（次回は、取得済みの最終日から続ける）。
 - 過去の日（確定していない3日）は、1日1回取り直せば十分とする。今日（日本時間）の取り込みですでに取り直していれば、今日の分だけを
   取る（「更新」は押すたびに取り込むので、毎回3日前から取ると50秒ほどかかった。2026-12-01 利用者の決定）。1時間ごとの表も同じ。
   「更新」では、今日を取ったあとに昨日を取り直す（run_yesterday。GA4 は昨日の数字も数時間遅れて入るので、1日の初めの回が
@@ -58,9 +59,11 @@ from glance.sync.common import (
     FIRST_MONTHS,
     Outcome,
     SyncLog,
+    asked_days,
     error_text,
     insert_rows,
     last_fetched,
+    missing_past_days,
     months_ago,
     resume_from,
     span_days,
@@ -248,16 +251,19 @@ class Ga4Sync:
         today: date,
         google_factory: GoogleFactory,
         allowed_emails: list[str],
+        months: int | None,
     ) -> None:
         self._sessions = sessions
         self._log = log
         self._today = today
+        self._months = months  # 過去分を取るとき、何ヶ月前の月初から取るか（None ならふだんの取り込み）
         self._google_factory = google_factory
         self._allowed_emails = allowed_emails
         self._slots: defaultdict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(GA4_CONCURRENCY))
 
     async def run(self, site: Site, connection: Connection) -> list[Outcome]:
-        """取得済みの最終日の3日前から今日まで（今日の取り込みで過去の日をもう取り直していれば、今日だけ）。"""
+        """取得済みの最終日の3日前から今日まで（今日の取り込みで過去の日をもう取り直していれば、今日だけ）。過去分を取るときは、
+        その前のまだ取っていない日も（日ごとの表だけ）。"""
         return await self._run_days(site, connection, await self._days(site.id), await self._hourly_days(site.id))
 
     async def run_yesterday(self, site: Site, connection: Connection) -> list[Outcome]:
@@ -301,7 +307,9 @@ class Ga4Sync:
 
     async def _days(self, site_id: int) -> list[date]:
         """日ごとの表で取る日（古い順）。表ごとの取得済みの最終日のうち、いちばん古い日の3日前から今日まで（あとから足した表も、
-        初めの範囲から埋まるように）。どれかの表がまだ一度も取れていなければ、3ヶ月前の月初から。"""
+        初めの範囲から埋まるように）。どれかの表がまだ一度も取れていなければ、3ヶ月前の月初から。
+        過去分を取るときは、months ヶ月前の月初からその前の日までのうち、どれかの表でまだ取っていない日（数字が無く、取得ログでも
+        取り終えていない日）を前に足す（1日分は全部の表を一緒に取るので、表ごとには分けない）。"""
         latest: list[date | None] = []
         async with self._sessions() as db:
             for t in DAILY_TABLES:
@@ -310,7 +318,25 @@ class Ga4Sync:
             known = [d for d in latest if d is not None]
             oldest = min(known) if len(known) == len(latest) else None
             start = resume_from(months_ago(self._today, FIRST_MONTHS), oldest)
-            return span_days(await self._skip_refetched(db, site_id, [t.name for t in DAILY_TABLES], start), self._today)
+            start = await self._skip_refetched(db, site_id, [t.name for t in DAILY_TABLES], start)
+            days = span_days(start, self._today)
+            if self._months is None:
+                return days
+            first = months_ago(self._today, self._months)
+            have = set.intersection(
+                *[
+                    set(
+                        await db.scalars(
+                            select(t.model.date)
+                            .where(t.model.site_id == site_id, *t.scope, t.model.date >= first, t.model.date < start)
+                            .distinct()
+                        )
+                    )
+                    | await asked_days(db, site_id, t.name, first, start)
+                    for t in DAILY_TABLES
+                ]
+            )
+            return missing_past_days(first, start, have) + days
 
     async def _hourly_days(self, site_id: int) -> list[date]:
         """1時間ごとの表で取る日（古い順）。1時間ごとの表の取得済みの最終日の3日前から今日まで。昨日までの HOURLY_DAYS 日より前は
