@@ -10,6 +10,19 @@ def _idle(page: Page) -> None:
     expect(page.get_by_text("取得中…")).to_have_count(0, timeout=20_000)
 
 
+def _pull(page: Page, distance: int) -> None:
+    """スマホで、中身を指で下に distance だけ引っ張って離す（Playwright に指で引く操作が無いので、Chrome に直接送る）。"""
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+    x, y = 195, 200
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    for step in range(1, 11):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + distance * step / 10}]})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
+    cdp.detach()
+
+
 def _site_card(page: Page, name: str) -> Locator:
     """サイトのカード。カードのどこを押しても切り替わるよう、チェックボックスはカードを覆う label の下にあるので、label を押す。"""
     return page.locator("label").filter(has=page.get_by_role("checkbox", name=name))
@@ -347,6 +360,13 @@ def test_demo_screens(page: Page, base_url: str) -> None:
         assert switch["y"] + switch["height"] < period["y"], width
         assert abs((period["y"] + period["height"] / 2) - (refresh["y"] + refresh["height"] / 2)) < 4, width
     page.set_viewport_size({"width": 390, "height": 700})
+
+    # 中身をいちばん上から引っ張って離すと、「更新」と同じく数字を取り直す（2026-12-10 利用者の依頼。中身だけをスクロールする
+    # 作りなので、ブラウザの「引っ張って再読み込み」が効かない）
+    _idle(page)
+    with page.expect_request(lambda r: "/api/demo/ga4?" in r.url):
+        _pull(page, 300)
+    _idle(page)
 
     # 国・イベントの表は、名前の列を中身の幅にし、数の列（初めの1つ）が画面に入る（2026-12-06 利用者の報告。ページの表と
     # 同じ幅にしていて、名前の列が広がり、数の列が画面の外に出ていた）

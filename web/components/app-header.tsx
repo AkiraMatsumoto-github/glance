@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 
 import type { Ga4Paths } from "@/components/ga4-switch";
+import { PullRefresh } from "@/components/pull-refresh";
 import { storedChoice, useStored } from "@/lib/stored";
 import { cn } from "@/lib/utils";
 
@@ -83,7 +84,8 @@ function HeaderNav({ items }: { items: NavItem[] }) {
 // スマホは、ヘッダーを出さず（デモの「ログイン」は設定の画面に置く）、枠を画面の高さに合わせ、中身だけをスクロールさせる。
 // 中身の下に固定バー（page-bar.tsx）、いちばん下にメニュー（2026-12-03 利用者の決定。縦の幅を空け、親指で届くように）。
 // メニューを画面に固定（position: fixed）すると、ページのスクロールで Safari の下のツールバーが縮むたびに位置がずれ、開いた
-// 直後は押しても反応しないことがあったため、ページ自体はスクロールさせない（ツールバーが縮まない）
+// 直後は押しても反応しないことがあったため、ページ自体はスクロールさせない（ツールバーが縮まない）。そのためブラウザの
+// 「引っ張って再読み込み」は効かず、中身を引っ張って離すと、その画面の「更新」をする（pull-refresh.tsx）
 export function AppShell({
   items,
   brand,
@@ -114,7 +116,7 @@ export function AppShell({
       </header>
       {/* 幅と余白は、各画面が固定バー（PageBar）と中身（PageBody）で持つ。スマホは縦並びで、固定バーを中身の下に回す */}
       <main ref={main} className="flex-1 max-sm:flex max-sm:min-h-0 max-sm:flex-col max-sm:overflow-y-auto max-sm:overscroll-contain">
-        {children}
+        <PullRefresh scroller={main}>{children}</PullRefresh>
       </main>
     </div>
   );

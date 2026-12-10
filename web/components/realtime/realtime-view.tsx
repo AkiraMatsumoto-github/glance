@@ -6,6 +6,7 @@ import { type Ga4Paths, Ga4Switch } from "@/components/ga4-switch";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { Notice } from "@/components/notice";
 import { BarLeading, PageBar, PageBody } from "@/components/page-bar";
+import { usePullRefresh } from "@/components/pull-refresh";
 import { CountryBars, DeviceBars } from "@/components/realtime/breakdowns";
 import { EventBars } from "@/components/realtime/event-bars";
 import { MinuteChart } from "@/components/realtime/minute-chart";
@@ -32,6 +33,7 @@ export function RealtimeView({ endpoint, paths }: { endpoint: string; paths: Ga4
   const okSites = (data?.sites ?? []).filter((s): s is OkSite => s.status === "ok");
   const selected = okSites.filter((s) => !unselected.has(s.site_id));
   const allFailed = data !== null && data.sites.length > 0 && okSites.length === 0;
+  usePullRefresh(reload, loading); // スマホで中身を引っ張って離したときも「更新」と同じ
 
   return (
     <>

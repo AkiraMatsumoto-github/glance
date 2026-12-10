@@ -5,6 +5,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Funnel, LoaderCircle, RefreshC
 import { type ReactNode, useState } from "react";
 
 import { BarLeading, LabeledSelect, Select } from "@/components/page-bar";
+import { usePullRefresh } from "@/components/pull-refresh";
 import { Button } from "@/components/ui/button";
 import { useStored } from "@/lib/stored";
 import type { CompareName } from "@/lib/types";
@@ -73,6 +74,7 @@ export function PeriodBar<P extends string, C extends CompareName>({
   loading: boolean;
   onReload: () => void;
 }) {
+  usePullRefresh(onReload, loading); // スマホで中身を引っ張って離したときも「更新」と同じ
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-x-5">
       {leading && <BarLeading>{leading}</BarLeading>}
