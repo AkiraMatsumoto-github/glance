@@ -114,12 +114,14 @@ async def test_relinking_to_another_organization_refetches(app: FastAPI, logged_
 
 
 def _add_inflow(database_url: str, site_id: int, day: date, source: str, path: str, sessions: int) -> None:
+    """記事（path）への GA4 の流入。ランディングページは、本物の GA4 と同じく末尾の / を外して入れる
+    （記事の URL が /2026/12/09/post-1/ でも、GA4 の landingPage は /2026/12/09/post-1）。"""
     db_query(
         database_url,
         "INSERT INTO ga4_utm_device (site_id, date, source, medium, campaign, term, content, device, language, landing_page,"
         " sessions, engaged_sessions, page_views, engagement_seconds, key_events)"
         " VALUES (%s, %s, %s, 'social', '(not set)', '(not set)', '(not set)', 'mobile', 'ja', %s, %s, 0, 0, 0, 0)",
-        (site_id, day, source, path, sessions),
+        (site_id, day, source, path.rstrip("/"), sessions),
     )
 
 

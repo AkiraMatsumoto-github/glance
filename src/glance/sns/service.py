@@ -27,8 +27,11 @@ from glance.sns.build import (
 from glance.sns.schemas import InflowDay, Network, NetworkFilter, Sns, SnsPostItem
 from glance.sync.buffer import TABLE
 
-# GA4 の流入の数（サイト・utm_source・パス → 日 → セッション）
-Inflow = dict[tuple[int, str, str], dict[date, int]]
+# 投稿の記事への流入を GA4 の UTM の表で探すキー（サイト・utm_source・ランディングページ）と、流入の数（キー → 日 → セッション）
+InflowKey = tuple[int, str, str]
+Inflow = dict[InflowKey, dict[date, int]]
+# 流入を探すキーと、数える日
+InflowWindow = tuple[InflowKey, Range]
 NETWORKS: dict[str, Network] = {"x": "x", "threads": "threads"}  # 取り込んだ投稿の SNS（glance/sync/buffer.py が書く値）
 
 
@@ -61,11 +64,20 @@ async def _data_until(db: AsyncSession, site_ids: list[int]) -> date | None:
     return default_data_until(fetched) if fetched else None
 
 
-async def _inflow(db: AsyncSession, posts: list[BufferPost], ga4_sites: set[int], until: date) -> Inflow:
+def _inflow_key(post: BufferPost, ga4_sites: set[int]) -> InflowKey | None:
+    """投稿の記事への流入を探すキー。UTM が無い・GA4 を紐づけていなければ None。
+    GA4 のランディングページ（landingPage）は末尾の / を付けずに返す（記事の URL が /2026/12/09/post-1/ でも
+    /2026/12/09/post-1。2026-12-12 に本物の GA4 で確かめた）ので、投稿のパスの末尾の / を外して合わせる。"""
+    if post.site_id not in ga4_sites or not post.utm_source or not post.path:
+        return None
+    return post.site_id, post.utm_source, post.path.rstrip("/") or "/"
+
+
+async def _inflow(db: AsyncSession, windows: list[InflowWindow], until: date) -> Inflow:
     """投稿の記事への GA4 の流入（UTM の付いた投稿の分だけ）。"""
-    counted = [p for p in posts if p.site_id in ga4_sites and p.utm_source and p.path]
-    if not counted:
+    if not windows:
         return {}
+    keys = [key for key, _ in windows]
     rows = await db.execute(
         select(
             Ga4DailyUtmDevice.site_id,
@@ -75,11 +87,11 @@ async def _inflow(db: AsyncSession, posts: list[BufferPost], ga4_sites: set[int]
             func.sum(Ga4DailyUtmDevice.sessions),
         )
         .where(
-            Ga4DailyUtmDevice.site_id.in_({p.site_id for p in counted}),
+            Ga4DailyUtmDevice.site_id.in_({site_id for site_id, _, _ in keys}),
             Ga4DailyUtmDevice.medium == UTM_MEDIUM,
-            Ga4DailyUtmDevice.source.in_({p.utm_source for p in counted}),
-            Ga4DailyUtmDevice.landing_page.in_({p.path for p in counted}),
-            Ga4DailyUtmDevice.date.between(min(_jst_date(p) for p in counted), until),
+            Ga4DailyUtmDevice.source.in_({source for _, source, _ in keys}),
+            Ga4DailyUtmDevice.landing_page.in_({page for _, _, page in keys}),
+            Ga4DailyUtmDevice.date.between(min(days.start for _, days in windows), until),
         )
         .group_by(Ga4DailyUtmDevice.site_id, Ga4DailyUtmDevice.source, Ga4DailyUtmDevice.landing_page, Ga4DailyUtmDevice.date)
     )
@@ -89,30 +101,30 @@ async def _inflow(db: AsyncSession, posts: list[BufferPost], ga4_sites: set[int]
     return inflow
 
 
-def _windows(posts: list[BufferPost], ga4_sites: set[int], until: date) -> dict[str, Range | None]:
-    """投稿ごとの、記事への流入を数える日。UTM が無い・GA4 を紐づけていなければ None。
+def _windows(posts: list[BufferPost], ga4_sites: set[int], until: date) -> dict[str, InflowWindow | None]:
+    """投稿ごとの、記事への流入を探すキーと数える日。UTM が無い・GA4 を紐づけていなければ None。
     同じ記事を同じ SNS に2回以上送ったときは、次に送った日の前日で切る（その日の流入は、その日までに送った、いちばん新しい
     投稿だけに数える。両方に数えると、合計が GA4 より多くなる。2026-12-09 のレビューの対応）。"""
-    windows: dict[str, Range | None] = {p.post_id: None for p in posts}
-    groups: defaultdict[tuple[int, str, str], list[BufferPost]] = defaultdict(list)
+    windows: dict[str, InflowWindow | None] = {p.post_id: None for p in posts}
+    groups: defaultdict[InflowKey, list[BufferPost]] = defaultdict(list)
     for p in posts:
-        if p.site_id in ga4_sites and p.utm_source and p.path:
-            groups[(p.site_id, p.utm_source, p.path)].append(p)
-    for group in groups.values():
+        if key := _inflow_key(p, ga4_sites):
+            groups[key].append(p)
+    for key, group in groups.items():
         group.sort(key=lambda p: p.sent_at)
         for post, later in zip(group, [*group[1:], None], strict=True):
             window = inflow_range(_jst_date(post), until)
             end = window.end if later is None else min(window.end, _jst_date(later) - timedelta(days=1))
-            windows[post.post_id] = Range(window.start, end)
+            windows[post.post_id] = (key, Range(window.start, end))
     return windows
 
 
-def _inflow_days(post: BufferPost, window: Range | None, inflow: Inflow) -> list[InflowDay] | None:
+def _inflow_days(window: InflowWindow | None, inflow: Inflow) -> list[InflowDay] | None:
     if window is None:
         return None
-    assert post.utm_source and post.path
-    sessions = inflow.get((post.site_id, post.utm_source, post.path), {})
-    return [InflowDay(date=d, sessions=sessions.get(d, 0)) for d in window.dates()]
+    key, days = window
+    sessions = inflow.get(key, {})
+    return [InflowDay(date=d, sessions=sessions.get(d, 0)) for d in days.dates()]
 
 
 def _row(post: BufferPost, inflow_days: list[InflowDay] | None) -> PostRow:
@@ -136,11 +148,11 @@ def _row(post: BufferPost, inflow_days: list[InflowDay] | None) -> PostRow:
 
 async def _rows(db: AsyncSession, posts: list[BufferPost], ga4_sites: set[int], until: date) -> dict[str, tuple[PostRow, list[InflowDay] | None]]:
     """投稿ごとの行と、記事への流入の日ごと（投稿の ID ごと）。"""
-    inflow = await _inflow(db, posts, ga4_sites, until)
     windows = _windows(posts, ga4_sites, until)
+    inflow = await _inflow(db, [w for w in windows.values() if w], until)
     result = {}
     for post in posts:
-        days = _inflow_days(post, windows[post.post_id], inflow)
+        days = _inflow_days(windows[post.post_id], inflow)
         result[post.post_id] = (_row(post, days), days)
     return result
 

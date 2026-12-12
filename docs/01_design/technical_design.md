@@ -395,7 +395,7 @@ uv run python -m glance.sync --months 16     # Search Console・GA4 の過去分
 
 - `GET /api/sns`（デモは `/api/demo/sns`）: 全サイトの様子（カード・投稿日ごとの推移・投稿の表）。`network`（`all`・`x`・`threads`）と、SEO と同じ `period`（既定は28日間）・`compare`・`shift`・`start`・`end`。出すサイトは Buffer を紐づけたサイトの全部（X・Threads を選んでも外さない。その SNS の投稿の無いサイトは 0）。投稿の表は、サイトごとに表示の多い順に100件。`data_until` は、最後に成功した Buffer の取り込みの日の前日（取り込みが止まっていれば、止まった日で終わる）。まだ1度も成功していなければ `null`（画面は「まだ取り込んでいない」と出す）。
 - `GET /api/sns/posts/item?id=…`（デモは `/api/demo/sns/posts/item`）: 投稿の行を押したときの中身（投稿・記事への流入の日ごと・同じ記事のもう片方の SNS の投稿）。無い投稿・ほかの顧客の投稿は 404。
-- 記事への流入: 投稿の本文の URL の `utm_source`（`x`・`threads`）と `utm_medium=social` と、記事のパスが一致する GA4 の UTM の表（`ga4_utm_device`）のセッションを、投稿の日から14日（`data_until` まで）足す。同じ記事を同じ SNS に2回以上送ったときは、次に送った日の前日で切る（二重に数えない）。GA4 を紐づけていないサイト・UTM の無い投稿は `null`。
+- 記事への流入: 投稿の本文の URL の `utm_source`（`x`・`threads`）と `utm_medium=social` と、記事のパス（末尾の `/` を外す。GA4 のランディングページには付かないため。sns_design.md §5）が一致する GA4 の UTM の表（`ga4_utm_device`）のセッションを、投稿の日から14日（`data_until` まで）足す。同じ記事を同じ SNS に2回以上送ったときは、次に送った日の前日で切る（二重に数えない）。GA4 を紐づけていないサイト・UTM の無い投稿は `null`。
 - 組み立ては `glance/sns/build.py`（本物とデモで共通）。本物は `glance/sns/service.py`（取り込んだ `buffer_posts` と GA4 の表から）、デモは `glance/sns/demo.py`（サイト・日から決まる。DB・Buffer・GA4 には触れない）。
 
 ## 7. 画面（Next.js）
