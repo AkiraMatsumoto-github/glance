@@ -67,6 +67,8 @@ async def main(argv: list[str]) -> int:
     sources = set(SOURCES) if args.source == "all" else {args.source}
     try:
         outcomes = await syncer.run(sources, args.site)
+        if "gsc" in sources:
+            outcomes += await syncer.run_gsc_discover(args.site)
     finally:
         await engine.dispose()
     if not outcomes:

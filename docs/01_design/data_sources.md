@@ -34,7 +34,8 @@ GA4・GSC・Bing から日次データを取り込むバッチと、画面を開
 
 ## 3. GSC
 
-- **API**: Search Console API（`searchanalytics.query`）、検索タイプは `web`。確定データのみを取り、§1 の取り直しで追いつく。
+- **API**: Search Console API（`searchanalytics.query`）、検索タイプは `web` と `discover`（ディスカバー）。確定データのみを取り、§1 の取り直しで追いつく。
+- **ディスカバー**（2026-12-23 利用者の決定。[gsc_discover_design.md](gsc_discover_design.md)）: 日付×ページだけを、`web` とは別の表（`gsc_discover_page`）に取る。軸にデバイスとクエリは使えず（400 になる）、掲載順位は返らない。クエリが無いので、下の「少ないクエリの整理」の対象外。
 - **サイトへの紐づけ**: ログインしたアカウントが見られるサイトの一覧（`sites.list`）から選ぶ（[screen_design.md](screen_design.md) §4）。GA4 のプロパティを追加するときに、そのプロパティのウェブのデータストリームの URL（Admin API の `properties.dataStreams.list`）と同じドメインのサイトを選んでおく。ドメインのプロパティ（`sc-domain:`）があればそれを選ぶ（サブドメインと http/https を全部含み、GA4 のサイト全体と数字が合いやすいため）。なければ、同じホストの URL のプロパティが1つだけあるときにそれを選ぶ（2026-11-27 利用者の決定）。
 - **認証**: GA4 と同じ Google ログイン（`webmasters.readonly`）。
 - **上限**: 1日あたり5万行（検索タイプごと）。1回の取得は2.5万行までで、`startRow` でページングする。

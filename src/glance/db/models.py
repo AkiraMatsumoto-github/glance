@@ -322,11 +322,16 @@ class Ga4Hourly(_Ga4Metrics, Base):
     no_landing: Mapped[bool] = mapped_column(Boolean, primary_key=True)  # ランディングページなし（(not set)）のセッションか
 
 
-class _GscMetrics:
-    """GSC の指標。掲載順位は「順位×表示回数」も持ち、集計では表示回数の重みつき平均にする（database_design.md §6）。"""
+class _GscCounts:
+    """GSC の指標のうち、どの検索タイプにもあるもの。"""
 
     clicks: Mapped[int] = mapped_column(Integer)
     impressions: Mapped[int] = mapped_column(Integer)
+
+
+class _GscMetrics(_GscCounts):
+    """検索（web）の指標。掲載順位は「順位×表示回数」も持ち、集計では表示回数の重みつき平均にする（database_design.md §6）。"""
+
     position: Mapped[float] = mapped_column(Float)
     position_weighted: Mapped[float] = mapped_column(Float)
 
@@ -361,6 +366,16 @@ class GscQueryPage(_GscMetrics, Base):
     site_id: Mapped[int] = _site_fk()
     date: Mapped[date] = mapped_column(Date, primary_key=True)
     query: Mapped[str] = mapped_column(Text, primary_key=True)
+    page: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class GscDiscoverPage(_GscCounts, Base):
+    """ディスカバーのページ（日付×ページ）。掲載順位は無い。検索（web）の表とは足さない（database_design.md §4）。"""
+
+    __tablename__ = "gsc_discover_page"
+
+    site_id: Mapped[int] = _site_fk()
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
     page: Mapped[str] = mapped_column(Text, primary_key=True)
 
 

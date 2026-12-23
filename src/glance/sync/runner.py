@@ -52,9 +52,10 @@ class Syncer:
         self._report = report
         log = SyncLog(sessionmaker, report)
         today = now.astimezone(JST).date()
+        self._gsc = GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, months)
         self._ga4 = Ga4Sync(sessionmaker, log, today, google_factory, allowed_emails, months)
         self._sources: dict[Source, GscSync | BingSync | CloudflareSync | Ga4Sync | BufferSync] = {
-            "gsc": GscSync(sessionmaker, log, today, google_factory, sitemap_fetcher, allowed_emails, months),
+            "gsc": self._gsc,
             "bing": BingSync(sessionmaker, log, bing_client, cipher),
             "cloudflare": CloudflareSync(sessionmaker, log, cloudflare_client, cipher, now),
             "ga4": self._ga4,
@@ -62,9 +63,14 @@ class Syncer:
         }
 
     async def run(self, sources: set[Source], site_ids: list[int] | None = None) -> list[Outcome]:
-        """紐づけた（接続設定の行がある）サイト・ソースを取る。1つが落ちても、ほかは続ける。"""
+        """紐づけた（接続設定の行がある）サイト・ソースを取る。1つが落ちても、ほかは続ける。
+        Search Console のディスカバーは入らない（run_gsc_discover で続けて取る）。"""
         pairs = await self._pairs(sources & set(self._sources), site_ids)
         return await self._gather(pairs, lambda site, c: self._sources[c.source].run(site, c))
+
+    async def run_gsc_discover(self, site_ids: list[int] | None) -> list[Outcome]:
+        """Search Console を紐づけたサイトの、ディスカバーを取る（検索の表を取ったあと。glance/sync/auto.py）。"""
+        return await self._gather(await self._pairs({"gsc"}, site_ids), self._gsc.run_discover)
 
     async def run_ga4_yesterday(self, site_ids: list[int]) -> list[Outcome]:
         """GA4 を紐づけたサイトの、昨日だけを取り直す（「更新」で今日を取ったあと。glance/sync/auto.py）。"""

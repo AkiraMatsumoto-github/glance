@@ -25,6 +25,7 @@ from glance.db.models import (
     CfPageStat,
     CfSiteStat,
     Connection,
+    GscDiscoverPage,
     GscPage,
     GscQueryPage,
     GscSite,
@@ -43,12 +44,12 @@ from glance.sites.gsc import ensure_gsc_site, gsc_sites, suggested_gsc_site
 router = APIRouter(prefix="/api")
 
 DataModel = (
-    type[GscSite] | type[GscPage] | type[GscQueryPage] | type[SitemapUrl] | type[BingSiteDaily] | type[BingPageWeekly]
-    | type[BingCrawlDaily] | type[CfSiteStat] | type[CfAgentStat] | type[CfPageStat] | type[CfCrossStat] | type[BufferPost]
+    type[GscSite] | type[GscPage] | type[GscQueryPage] | type[GscDiscoverPage] | type[SitemapUrl] | type[BingSiteDaily]
+    | type[BingPageWeekly] | type[BingCrawlDaily] | type[CfSiteStat] | type[CfAgentStat] | type[CfPageStat] | type[CfCrossStat] | type[BufferPost]
 )
 # 紐づけ先を変えたときに消す、取り込んだ数字（ソースごと）。サイトマップは Search Console のプロパティから読む
 DATA_TABLES: dict[Source, list[DataModel]] = {
-    "gsc": [GscSite, GscPage, GscQueryPage, SitemapUrl],
+    "gsc": [GscSite, GscPage, GscQueryPage, GscDiscoverPage, SitemapUrl],
     "bing": [BingSiteDaily, BingPageWeekly, BingCrawlDaily],
     "cloudflare": [CfSiteStat, CfAgentStat, CfPageStat, CfCrossStat],
     "buffer": [BufferPost],

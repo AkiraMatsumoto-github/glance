@@ -15,10 +15,12 @@
   GA4 は、今日を取ったあとに、続けて昨日を取り直す（2026-12-06 利用者の決定。_refresh_steps）。Buffer は、今日の取得ログが
   無いか最後の回が失敗しているときだけ取り直す（Buffer が数字を新しくするのは1日1回で、回数の枠を LogiShift の投稿と分け合うため。
   2026-12-09 利用者の決定）。取り込み中のソースは重ねて始めない
+- Search Console は、検索（web）を取ったあとに、別の回でディスカバーを取る（SEO の画面の数字を待たせないため。2026-12-23 利用者の決定。
+  _open_steps。画面を開いたときも「更新」も同じ）
 - 様子（GET /api/sync）は、取り込み中のソースと、ソースごとの取り込みが終わった回数を返す。画面は、自分の数字のソースだけを見て
   （SEO は Search Console・Bing、アクセスは Cloudflare、GA4 は GA4、SNS は Buffer。2026-11-29 利用者の決定。初めは顧客ごとに1つの「取り込み中」で、
-  Cloudflare の取り込みでも SEO に出ていた）、終わった回数が増えたら数字を読み直す（GA4 の「更新」は、今日を取り終えた所で
-  読み直すので、昨日を取る間も今日の数字は遅れない）
+  Cloudflare の取り込みでも SEO に出ていた）、終わった回数が増えたら数字を読み直す（GA4 の「更新」は今日を、Search Console は
+  検索を取り終えた所で読み直すので、続けて昨日・ディスカバーを取る間も、先に取った数字は遅れない）
 """
 
 import asyncio
@@ -54,7 +56,7 @@ DAILY_REFRESH_INTERVAL = timedelta(hours=1)
 class SyncStatus(BaseModel):
     running: list[Source]  # この顧客の、取り込みが動いているソース（SOURCES の順）
     # この顧客の、ソースごとの、取り込みが終わった回数（API を起動してから。失敗した回も）。画面は、増えたら数字を読み直す
-    # （GA4 の「更新」は、今日を取り終えた所と、昨日を取り終えた所で1回ずつ増える）
+    # （GA4 の「更新」は、今日と昨日を取り終えた所で、Search Console は、検索とディスカバーを取り終えた所で、1回ずつ増える）
     finished: dict[Source, int]
 
 
@@ -132,8 +134,12 @@ Step = Callable[[], Awaitable[list[Outcome]]]
 
 
 def _open_steps(syncer: Syncer, source: Source, site_ids: list[int]) -> list[Step]:
-    """画面を開いたとき: そのソースを1回取る。"""
-    return [partial(syncer.run, {source}, site_ids)]
+    """画面を開いたとき: そのソースを1回取る。Search Console は、検索（web）を取ったあとに、別の回でディスカバーを取る
+    （SEO の画面の数字を先に出すため。2026-12-23 利用者の決定）。"""
+    steps: list[Step] = [partial(syncer.run, {source}, site_ids)]
+    if source == "gsc":
+        steps.append(partial(syncer.run_gsc_discover, site_ids))
+    return steps
 
 
 def _refresh_steps(syncer: Syncer, source: Source, site_ids: list[int]) -> list[Step]:

@@ -6,12 +6,14 @@ import { Notice } from "@/components/notice";
 import { PageBar, PageBody } from "@/components/page-bar";
 import { usePeriodFilter } from "@/components/period-bar";
 import { DailySection } from "@/components/seo/daily-section";
+import { DiscoverSection } from "@/components/seo/discover-section";
 import { IndexSection } from "@/components/seo/index-section";
 import { RankingTable } from "@/components/seo/ranking-table";
 import { DEFAULT_FILTER, SeoBar, readSeoFilter, seoUrl } from "@/components/seo/seo-bar";
 import { SeoCards } from "@/components/seo/seo-cards";
 import { useSiteSelection } from "@/components/site-selection";
 import { useSync } from "@/lib/sync";
+import type { SeoMetric } from "@/lib/seo-metrics";
 import type { Seo, SeoEngine } from "@/lib/types";
 import { useCachedData } from "@/lib/use-data";
 
@@ -19,6 +21,11 @@ import { useCachedData } from "@/lib/use-data";
 const lastResults = new Map<string, Seo>();
 
 const ENGINE_LABELS: Record<SeoEngine, string> = { google: "Search Console", bing: "Bing" };
+// 日ごとの推移の指標。Bing は日ごとの掲載順位がなく、クリックと表示回数だけ（CTR も出さない）
+const DAILY_METRICS: Record<SeoEngine, SeoMetric[]> = {
+  google: ["clicks", "impressions", "ctr", "position"],
+  bing: ["clicks", "impressions"],
+};
 
 // SEO の画面の中身（docs/01_design/screen_design.md §7）。開いたとき・条件を変えたとき・「更新」を押したとき・
 // 画面を開いたときの取り込みが終わったときに取る。
@@ -82,7 +89,8 @@ export function SeoView({ endpoint }: { endpoint: string }) {
             />
 
             <DailySection
-              engine={data.engine}
+              title="日ごとの推移"
+              metrics={DAILY_METRICS[data.engine]}
               sites={selected}
               colors={colors}
               showTotal={showTotal}
@@ -95,6 +103,10 @@ export function SeoView({ endpoint }: { endpoint: string }) {
             {/* Bing のクエリは今は取らない（data_sources.md §4） */}
             {data.engine === "google" && <RankingTable kind="query" sites={selected} colors={colors} hasCompare={hasCompare} />}
             <RankingTable kind="page" sites={selected} colors={colors} hasCompare={hasCompare} />
+
+            {data.engine === "google" && (
+              <DiscoverSection sites={selected} colors={colors} showTotal={showTotal} hasCompare={hasCompare} />
+            )}
           </div>
         )}
       </PageBody>

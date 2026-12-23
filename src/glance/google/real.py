@@ -47,6 +47,7 @@ from glance.google.client import (
     PropertyInfo,
     PropertySummary,
     ReauthRequired,
+    SearchType,
     Totals,
 )
 from glance.http import ERROR_MESSAGE_MAX, TIMEOUT_SECONDS
@@ -205,13 +206,20 @@ class RealGoogleClient:
         return [s["path"] for s in result.get("sitemap", [])]
 
     async def gsc_search_analytics(
-        self, site_url: str, start: date, end: date, dimensions: list[str], start_row: int, row_limit: int
+        self,
+        site_url: str,
+        search_type: SearchType,
+        start: date,
+        end: date,
+        dimensions: list[str],
+        start_row: int,
+        row_limit: int,
     ) -> list[GscRow]:
         body = {
             "startDate": start.isoformat(),
             "endDate": end.isoformat(),
             "dimensions": dimensions,
-            "type": "web",
+            "type": search_type,
             "dataState": "final",
             "rowLimit": row_limit,
             "startRow": start_row,
@@ -222,7 +230,7 @@ class RealGoogleClient:
                 keys=row["keys"],
                 clicks=round(row["clicks"]),
                 impressions=round(row["impressions"]),
-                position=row["position"],
+                position=row["position"] if search_type == "web" else None,
             )
             for row in result.get("rows", [])
         ]

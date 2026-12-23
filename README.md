@@ -7,7 +7,7 @@ GA4・Search Console・Bing・Cloudflare のデータを取り込み、管理コ
 [roadmap.md](docs/01_design/roadmap.md) §1。
 
 - リアルタイム（`/`）: Google でログインし、GA4 のリアルタイムの数字を出す
-- SEO（`/seo`）: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ）。
+- SEO（`/seo`）: Search Console・Bing から取り込んだ数字（合計・日ごとの推移・インデックス・クエリ・ページ。Google は Discover も）。
   取り込みは、ログイン中に画面を開いたときに API が裏で行う（連携ごとに1日1回。新しいサイトは3ヶ月前の月初から。[technical_design.md](docs/01_design/technical_design.md) §6.5）
 - GA4（`/ga4`）: GA4 から取り込んだ数字（PV・セッション・UU・滞在時間の推移、チャネル・参照元/メディア、デバイス・新規/リピーター、
   ページ・国・イベント）。取り込みは、ログイン中に画面を開いたときに API が裏で行う（サイトごとに1日1回。新しいサイトは3ヶ月前の
@@ -117,4 +117,5 @@ CI は使わず、直した人（Claude も含む）が手で流す。
 | [docs/01_design/screen_design.md](docs/01_design/screen_design.md) | 画面設計 |
 | [docs/01_design/design_guideline.md](docs/01_design/design_guideline.md) | デザインガイドライン（色、文字、グラフの描き方） |
 | [docs/01_design/sns_design.md](docs/01_design/sns_design.md) | SNS（Buffer 連携）の設計（画面・取り込み・API の回数。リアルタイムと GA4 のまとめ方の案を含む） |
+| [docs/01_design/gsc_discover_design.md](docs/01_design/gsc_discover_design.md) | Search Console のディスカバーの取り込み（決めたこと・API で確かめたこと・数字の見方） |
 | [deploy/vps_setup.md](deploy/vps_setup.md) | VPS の開設手順（Cloudflare・Google の設定を含む）と、ふだんの運用 |

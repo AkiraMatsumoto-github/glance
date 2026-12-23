@@ -21,6 +21,7 @@ from glance.db.models import (
     BingPageWeekly,
     BingSiteDaily,
     Connection,
+    GscDiscoverPage,
     GscPage,
     GscQueryPage,
     GscSite,
@@ -31,12 +32,13 @@ from glance.db.models import (
 from glance.page_titles import page_titles
 from glance.periods import CompareName, PeriodName, Range, resolve_compare, resolve_period, shift_range
 from glance.report import TOP, Span
-from glance.seo.periods import Engine, default_data_until
+from glance.seo.periods import Engine, Surface, default_data_until
 from glance.seo.schemas import (
     CrawlDay,
     IndexDay,
     Seo,
     SeoDay,
+    SeoDiscover,
     SeoIndex,
     SeoPage,
     SeoQuery,
@@ -47,7 +49,7 @@ from glance.seo.schemas import (
 
 @dataclass(frozen=True)
 class _Found:
-    """取り込んだ表の、サイトの1日分の数字。weighted は掲載順位×表示回数の和（Bing は None）。"""
+    """取り込んだ表の、サイトの1日分の数字。weighted は掲載順位×表示回数の和（Bing と Discover は None）。"""
 
     clicks: int
     impressions: int
@@ -61,12 +63,19 @@ def _position(weighted: float | None, impressions: int) -> float | None:
     return round(weighted / impressions, 1) if weighted is not None and impressions else None
 
 
-async def _daily(db: AsyncSession, engine: Engine, site_ids: list[int], r: Range) -> dict[int, dict[date, _Found]]:
-    if engine == "google":
+async def _daily(db: AsyncSession, surface: Surface, site_ids: list[int], r: Range) -> dict[int, dict[date, _Found]]:
+    if surface == "google":
         query = select(
             GscSite.site_id, GscSite.date, func.sum(GscSite.clicks), func.sum(GscSite.impressions),
             func.sum(GscSite.position_weighted),
         ).where(GscSite.site_id.in_(site_ids), GscSite.date.between(r.start, r.end)).group_by(GscSite.site_id, GscSite.date)
+    elif surface == "discover":
+        query = select(
+            GscDiscoverPage.site_id, GscDiscoverPage.date, func.sum(GscDiscoverPage.clicks), func.sum(GscDiscoverPage.impressions),
+            null(),
+        ).where(GscDiscoverPage.site_id.in_(site_ids), GscDiscoverPage.date.between(r.start, r.end)).group_by(
+            GscDiscoverPage.site_id, GscDiscoverPage.date
+        )
     else:
         query = select(
             BingSiteDaily.site_id, BingSiteDaily.date, BingSiteDaily.clicks, BingSiteDaily.impressions, null()
@@ -95,24 +104,27 @@ def _daily_rows(found: dict[date, _Found], r: Range) -> list[SeoDay]:
     return rows
 
 
-def _totals(found: dict[date, _Found], engine: Engine) -> SeoTotals:
+def _totals(found: dict[date, _Found], surface: Surface) -> SeoTotals:
     clicks = sum(v.clicks for v in found.values())
     impressions = sum(v.impressions for v in found.values())
-    weighted = sum(v.weighted or 0 for v in found.values()) if engine == "google" else None
+    weighted = sum(v.weighted or 0 for v in found.values()) if surface == "google" else None
     return SeoTotals(clicks=clicks, impressions=impressions, position=_position(weighted, impressions))
 
 
 async def _ranking(
-    db: AsyncSession, engine: Engine, kind: str, site_id: int, current: Range, previous: Range | None,
+    db: AsyncSession, surface: Surface, kind: str, site_id: int, current: Range, previous: Range | None,
     compare_has_data: bool,
 ) -> list[SeoQuery | SeoPage]:
     """クエリかページの上位100件と、比べる期間のクリック。"""
-    if engine == "google":
+    if surface == "google":
         model = GscQueryPage if kind == "query" else GscPage
         key = GscQueryPage.query if kind == "query" else GscPage.page
         day = model.date
         weighted = func.sum(model.position_weighted)
         weight = func.sum(model.impressions)
+    elif surface == "discover":
+        model, key, day = GscDiscoverPage, GscDiscoverPage.page, GscDiscoverPage.date
+        weighted, weight = null(), null()
     else:
         model, key, day = BingPageWeekly, BingPageWeekly.page, BingPageWeekly.week
         weighted = func.sum(BingPageWeekly.position * BingPageWeekly.impressions)
@@ -216,6 +228,18 @@ async def _index(db: AsyncSession, engine: Engine, site_id: int, r: Range) -> Se
     )
 
 
+async def _discover(
+    db: AsyncSession, site_id: int, found: dict[date, _Found], found_before: dict[date, _Found], current: Range, previous: Range | None
+) -> SeoDiscover:
+    return SeoDiscover(
+        totals=_totals(found, "discover"),
+        compare_totals=_totals(found_before, "discover") if previous else None,
+        daily=_daily_rows(found, current),
+        compare_daily=_daily_rows(found_before, previous) if previous else None,
+        pages=await _ranking(db, "discover", "page", site_id, current, previous, bool(found_before)),
+    )
+
+
 async def seo_report(
     db: AsyncSession,
     tenant_id: int,
@@ -247,6 +271,10 @@ async def seo_report(
     previous = resolve_compare(compare, period, current)
     daily = await _daily(db, engine, site_ids, current) if site_ids else {}
     before = await _daily(db, engine, site_ids, previous) if site_ids and previous else {}
+    # Discover は Google の画面の中に出す。期間は検索と同じ（Discover の表示が途切れても、期間は古くならない）
+    google = engine == "google" and bool(site_ids)
+    discover = await _daily(db, "discover", site_ids, current) if google else {}
+    discover_before = await _daily(db, "discover", site_ids, previous) if google and previous else {}
 
     result_sites = []
     for site in sites:
@@ -267,6 +295,11 @@ async def seo_report(
                 pages=await _ranking(db, engine, "page", site.id, current, previous, compare_has_data),
                 crawl=await _crawl(db, site.id, current) if engine == "bing" else None,
                 index=await _index(db, engine, site.id, current),
+                discover=await _discover(
+                    db, site.id, discover.get(site.id, {}), discover_before.get(site.id, {}), current, previous
+                )
+                if engine == "google"
+                else None,
             )
         )
     return Seo(

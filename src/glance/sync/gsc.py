@@ -5,19 +5,23 @@
   （次回は、取得済みの最終日から続ける）。少ないクエリは、月の数字が確定した後（翌月8日以降）に整理する。
 - 過去分: months を渡すと（コマンドの --months）、その月数前の月初から、まだ取っていない日も取る（16ヶ月前まで。数字のある日と、
   取得ログで取り終えた日（数字が無かった日も）は取り直さない）。
+- ディスカバー: 検索（web）とは別の表に、同じ決まりで取る。SEO の画面の数字を待たせないよう、検索の表・サイトマップのあとに
+  別の回で取る（run_discover。glance/sync/auto.py）。
 - サイトマップ: Search Console に登録したサイトマップを読み、載っている URL（パス）を入れ替える（インデックスの目安に使う）。
 """
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from glance.db.models import Connection, GscPage, GscQueryPage, GscSite, Site, SitemapUrl, SyncRun
-from glance.google.client import GoogleClient, GscRow
+from glance.db.models import Connection, GscDiscoverPage, GscPage, GscQueryPage, GscSite, Site, SitemapUrl, SyncRun
+from glance.google.client import GoogleClient, GscRow, SearchType
 from glance.google.factory import GoogleFactory
 from glance.sync.common import (
     FIRST_MONTHS,
@@ -44,16 +48,30 @@ GSC_CONCURRENCY = 3
 RELINK = "設定で Search Console を紐づけ直してください"
 SMALL_QUERY_IMPRESSIONS = 10  # 月の表示回数がこれ未満のクエリを整理する（data_sources.md §3）
 
-GscModel = type[GscSite] | type[GscPage] | type[GscQueryPage]
+GscModel = type[GscSite] | type[GscPage] | type[GscQueryPage] | type[GscDiscoverPage]
 
-# 表と、Search Console に頼む軸（dimensions）
-GSC_TABLES: dict[str, tuple[GscModel, list[str]]] = {
-    "gsc_site": (GscSite, ["date", "country", "device"]),
-    "gsc_page": (GscPage, ["date", "page", "device"]),
-    "gsc_query_page": (GscQueryPage, ["date", "query", "page"]),
+
+@dataclass(frozen=True)
+class GscTable:
+    """表と、Search Console に頼む検索タイプ・軸（dimensions）。"""
+
+    model: GscModel
+    search_type: SearchType
+    dims: list[str]
+
+
+GSC_TABLES: dict[str, GscTable] = {
+    "gsc_site": GscTable(GscSite, "web", ["date", "country", "device"]),
+    "gsc_page": GscTable(GscPage, "web", ["date", "page", "device"]),
+    "gsc_query_page": GscTable(GscQueryPage, "web", ["date", "query", "page"]),
+    "gsc_discover_page": GscTable(GscDiscoverPage, "discover", ["date", "page"]),
 }
 SITEMAP_TABLE = "sitemap_urls"
 CLEANUP_TABLE = "gsc_query_cleanup"
+
+
+def _table_names(search_type: SearchType) -> list[str]:
+    return [name for name, table in GSC_TABLES.items() if table.search_type == search_type]
 
 
 def _next_month(month: date) -> date:
@@ -74,24 +92,21 @@ def _gsc_key(dims: list[str], row: GscRow) -> tuple[Any, ...]:
     return tuple(convert[dim](value) for dim, value in zip(dims, row.keys, strict=True))
 
 
-def gsc_values(site_id: int, dims: list[str], rows: Iterable[GscRow]) -> list[dict[str, Any]]:
-    """API の行を表の行にする。そろえた後に同じ軸になった行（パスが同じ URL など）は足し合わせる。"""
+def gsc_values(site_id: int, table: GscTable, rows: Iterable[GscRow]) -> list[dict[str, Any]]:
+    """API の行を表の行にする。そろえた後に同じ軸になった行（パスが同じ URL など）は足し合わせる。掲載順位は、検索（web）の表だけに入れる。"""
     merged: dict[tuple[Any, ...], list[float]] = {}
     for row in rows:
-        total = merged.setdefault(_gsc_key(dims, row), [0, 0, 0.0])
+        total = merged.setdefault(_gsc_key(table.dims, row), [0, 0, 0.0])
         total[0] += row.clicks
         total[1] += row.impressions
-        total[2] += row.position * row.impressions
+        if row.position is not None:
+            total[2] += row.position * row.impressions
     values = []
     for key, (clicks, impressions, weighted) in merged.items():
-        value = dict(zip(dims, key, strict=True))
-        value.update(
-            site_id=site_id,
-            clicks=int(clicks),
-            impressions=int(impressions),
-            position=weighted / impressions if impressions else 0.0,
-            position_weighted=weighted,
-        )
+        value = dict(zip(table.dims, key, strict=True))
+        value.update(site_id=site_id, clicks=int(clicks), impressions=int(impressions))
+        if table.search_type == "web":
+            value.update(position=weighted / impressions if impressions else 0.0, position_weighted=weighted)
         values.append(value)
     return values
 
@@ -122,6 +137,19 @@ class GscSync:
         self._slots = asyncio.Semaphore(GSC_CONCURRENCY)  # サイトをまたいで、同時に呼ぶ数を抑える
 
     async def run(self, site: Site, connection: Connection) -> list[Outcome]:
+        """検索（web）の表・少ないクエリの整理・サイトマップ。"""
+        tables = _table_names("web")
+        return await self._with_client(site, connection, [*tables, SITEMAP_TABLE], partial(self._web, site, tables))
+
+    async def run_discover(self, site: Site, connection: Connection) -> list[Outcome]:
+        """ディスカバーの表。"""
+        tables = _table_names("discover")
+        return await self._with_client(site, connection, tables, partial(self._tables, site, tables))
+
+    async def _with_client(
+        self, site: Site, connection: Connection, tables: list[str], job: Callable[[str, GoogleClient], Awaitable[list[Outcome]]]
+    ) -> list[Outcome]:
+        """紐づけ先と、紐づけた利用者の許可で呼ぶクライアントを渡して job を動かす。許可を使えなければ、tables の失敗をログに残す。"""
         started_at = datetime.now(UTC)
         target = connection.target
         assert target
@@ -130,9 +158,15 @@ class GscSync:
         except Exception as e:  # noqa: BLE001 ログに残して、ほかのサイトは続ける
             return [
                 await self._log.write(site, "gsc", table, target=target, started_at=started_at, error=error_text(e))
-                for table in [*GSC_TABLES, SITEMAP_TABLE]
+                for table in tables
             ]
-        outcomes = list(await asyncio.gather(*(self._table(site, target, client, table) for table in GSC_TABLES)))
+        return await job(target, client)
+
+    async def _tables(self, site: Site, tables: list[str], target: str, client: GoogleClient) -> list[Outcome]:
+        return list(await asyncio.gather(*(self._table(site, target, client, table) for table in tables)))
+
+    async def _web(self, site: Site, tables: list[str], target: str, client: GoogleClient) -> list[Outcome]:
+        outcomes = await self._tables(site, tables, target, client)
         query_run = next(o for o in outcomes if o.table == "gsc_query_page")
         # 途中で失敗した月は、月の数字がそろっていないので整理しない（次回、取り終えてから整理する）
         if query_run.error is None and query_run.start is not None and query_run.end is not None:
@@ -168,14 +202,14 @@ class GscSync:
         return missing_past_days(oldest, start, have) + days
 
     async def _table(self, site: Site, target: str, client: GoogleClient, table: str) -> Outcome:
-        model, dims = GSC_TABLES[table]
+        spec = GSC_TABLES[table]
         started_at = datetime.now(UTC)
-        days = await self._days(site.id, model, table)
+        days = await self._days(site.id, spec.model, table)
         fetched: list[date] = []
         rows, error = 0, None
         try:
             for day in days:
-                rows += await self._day(site.id, target, client, model, dims, day)
+                rows += await self._day(site.id, target, client, spec, day)
                 fetched.append(day)
         except Exception as e:  # noqa: BLE001 ここで止め、次回は取得済みの最終日から続ける
             error = error_text(e)
@@ -185,14 +219,15 @@ class GscSync:
             site, "gsc", table, target=target, started_at=started_at, start=start, end=end, rows=rows, error=error
         )
 
-    async def _day(self, site_id: int, target: str, client: GoogleClient, model: GscModel, dims: list[str], day: date) -> int:
+    async def _day(self, site_id: int, target: str, client: GoogleClient, table: GscTable, day: date) -> int:
+        model = table.model
         fetched: list[GscRow] = []
         while True:
-            page = await self._call(client, target, day, dims, len(fetched))
+            page = await self._call(client, target, day, table, len(fetched))
             fetched.extend(page)
             if len(page) < ROW_LIMIT:
                 break
-        values = gsc_values(site_id, dims, fetched)
+        values = gsc_values(site_id, table, fetched)
         async with self._sessions() as db:
             await wait_turn(db, model.__tablename__, site_id, day)
             await db.execute(delete(model).where(model.site_id == site_id, model.date == day))
@@ -200,9 +235,10 @@ class GscSync:
             await db.commit()
         return len(values)
 
-    async def _call(self, client: GoogleClient, target: str, day: date, dims: list[str], start_row: int) -> list[GscRow]:
+    async def _call(self, client: GoogleClient, target: str, day: date, table: GscTable, start_row: int) -> list[GscRow]:
         return await with_quota_retries(
-            self._slots, lambda: client.gsc_search_analytics(target, day, day, dims, start_row, ROW_LIMIT)
+            self._slots,
+            lambda: client.gsc_search_analytics(target, table.search_type, day, day, table.dims, start_row, ROW_LIMIT),
         )
 
     async def _clean_queries(self, site: Site, target: str, start: date, end: date) -> Outcome:

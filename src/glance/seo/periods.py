@@ -4,6 +4,8 @@ from datetime import date, timedelta
 from typing import Literal
 
 Engine = Literal["google", "bing"]
+# 数字の面。Discover は Google の一部なので、画面の切り替え（Engine）には足さず、Google の画面の中に出す（screen_design.md §7）
+Surface = Literal["google", "discover", "bing"]
 
 
 def default_data_until(engine: Engine, today: date) -> date:

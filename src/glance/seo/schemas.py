@@ -13,7 +13,7 @@ from glance.seo.periods import Engine
 class SeoTotals(BaseModel):
     clicks: int
     impressions: int
-    position: float | None  # 表示回数の重みつき平均。Bing は日ごとの掲載順位が無いので None
+    position: float | None  # 表示回数の重みつき平均。Bing（日ごと）と Discover は掲載順位が無いので None
 
 
 class SeoDay(SeoTotals):
@@ -23,7 +23,7 @@ class SeoDay(SeoTotals):
 class SeoItem(BaseModel):
     clicks: int
     impressions: int
-    position: float | None  # 表示回数の重みつき平均（Bing の週で順位の分からないものは重みに入れない）
+    position: float | None  # 表示回数の重みつき平均（Bing の週で順位の分からないものは重みに入れない）。Discover は None
     # 比べる期間のクリック。比べないとき・比べる期間にそのサイトの数字が1日も無いときは None。あれば、無いものは 0
     compare_clicks: int | None
 
@@ -65,6 +65,16 @@ class SeoIndex(BaseModel):
     daily: list[IndexDay] | None
 
 
+class SeoDiscover(BaseModel):
+    """Google の Discover の数字（ページごとの数字を足したもの）。検索の数字とは足さない（screen_design.md §7）。"""
+
+    totals: SeoTotals
+    compare_totals: SeoTotals | None
+    daily: list[SeoDay]
+    compare_daily: list[SeoDay] | None
+    pages: list[SeoPage]
+
+
 class SeoSite(BaseModel):
     site_id: int
     name: str
@@ -76,6 +86,7 @@ class SeoSite(BaseModel):
     pages: list[SeoPage]
     crawl: list[CrawlDay] | None  # Bing だけ
     index: SeoIndex
+    discover: SeoDiscover | None  # Google だけ
 
 
 class Seo(BaseModel):

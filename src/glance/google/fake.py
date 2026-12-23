@@ -20,11 +20,13 @@ from glance.google.client import (
     Ga4Report,
     Ga4ReportRow,
     GooglePermissionDenied,
+    GoogleUnavailable,
     GscRow,
     MinuteRow,
     PageRow,
     PropertyInfo,
     PropertySummary,
+    SearchType,
     Totals,
 )
 from glance.ga4_data import HOUR_FORMAT
@@ -168,11 +170,25 @@ class FakeGoogleClient:
         return [f"https://{host}/sitemap_index.xml"]
 
     async def gsc_search_analytics(
-        self, site_url: str, start: date, end: date, dimensions: list[str], start_row: int, row_limit: int
+        self,
+        site_url: str,
+        search_type: SearchType,
+        start: date,
+        end: date,
+        dimensions: list[str],
+        start_row: int,
+        row_limit: int,
     ) -> list[GscRow]:
         # 1日ずつの決まった数字。日付・国・デバイス・ページ・クエリの組み合わせを、軸の数だけ作る
         await self._wait()
-        rows = [row for day in range((end - start).days + 1) for row in _fake_gsc_rows(site_url, start.toordinal() + day, dimensions)]
+        # 本物と同じく、ディスカバーでは使えない軸を断る（2026-12-23 に本物で確かめた）
+        if search_type == "discover" and (refused := {"device", "query"} & set(dimensions)):
+            raise GoogleUnavailable(f"400: Requests for Discover cannot be grouped by {', '.join(sorted(refused))}")
+        rows = [
+            row
+            for day in range((end - start).days + 1)
+            for row in _fake_gsc_rows(site_url, search_type, start.toordinal() + day, dimensions)
+        ]
         return rows[start_row : start_row + row_limit]
 
     async def ga4_report(
@@ -307,7 +323,7 @@ _GSC_VALUES = {
 }
 
 
-def _fake_gsc_rows(site_url: str, ordinal: int, dimensions: list[str]) -> list[GscRow]:
+def _fake_gsc_rows(site_url: str, search_type: SearchType, ordinal: int, dimensions: list[str]) -> list[GscRow]:
     day = date.fromordinal(ordinal)
     combos: list[list[str]] = [[]]
     for dim in dimensions:
@@ -323,7 +339,9 @@ def _fake_gsc_rows(site_url: str, ordinal: int, dimensions: list[str]) -> list[G
     for keys in combos:
         rng = random.Random(f"{site_url}:{'|'.join(keys)}")
         impressions = rng.randint(5, 400)
-        rows.append(GscRow(keys=keys, clicks=rng.randint(0, impressions // 8), impressions=impressions, position=round(rng.uniform(1, 30), 1)))
+        clicks = rng.randint(0, impressions // 8)
+        position = round(rng.uniform(1, 30), 1) if search_type == "web" else None
+        rows.append(GscRow(keys=keys, clicks=clicks, impressions=impressions, position=position))
     return rows
 
 

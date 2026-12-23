@@ -48,7 +48,7 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     _idle(page)
 
     page.get_by_role("navigation").get_by_role("link", name="SEO").click()
-    expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("heading", name="日ごとの推移", exact=True)).to_be_visible(timeout=20_000)
     _idle(page)
     headings = page.get_by_role("heading", level=2).all_inner_texts()
     assert headings[:2] == ["日ごとの推移", "インデックス"]
@@ -263,7 +263,7 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     expect(page.get_by_role("heading", name="分ごとの推移")).to_be_visible(timeout=20_000)
     page.reload()
     nav.get_by_role("link", name="SEO").click()
-    expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("heading", name="日ごとの推移", exact=True)).to_be_visible(timeout=20_000)
     nav.get_by_role("link", name="GA4").click()
     page.wait_for_url(f"{base_url}/demo")
     expect(page.get_by_role("heading", name="分ごとの推移")).to_be_visible(timeout=20_000)
@@ -330,7 +330,7 @@ def test_demo_screens(page: Page, base_url: str) -> None:
     assert box is not None and box["y"] + box["height"] == 700
     expect(page.get_by_role("link", name="Glance")).to_be_hidden()
     nav.get_by_role("link", name="SEO").click()
-    expect(page.get_by_role("heading", name="日ごとの推移")).to_be_visible(timeout=20_000)
+    expect(page.get_by_role("heading", name="日ごとの推移", exact=True)).to_be_visible(timeout=20_000)
     # SEO の固定バーは2行（1行目が Google/Bing、2行目が期間の操作と「更新」）で、2行目がメニューのすぐ上
     refresh = page.get_by_role("button", name="更新").bounding_box()
     engine = page.get_by_role("button", name="Google").bounding_box()
@@ -456,6 +456,15 @@ def test_link_import_and_seo(page: Page, base_url: str) -> None:
     expect(page.get_by_role("checkbox", name="LogiShift")).to_be_visible()
     index = page.locator("section").filter(has=page.get_by_role("heading", name="インデックス", exact=True))
     expect(index.get_by_role("row").nth(1)).to_contain_text("LogiShift")
+
+    # Discover: Google の画面の下に、カード・推移・ページを出す（掲載順位の列は無い）。Bing には出さない
+    expect(page.get_by_role("heading", name="Discover", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Discover の日ごとの推移")).to_be_visible()
+    pages = page.locator("section").filter(has=page.get_by_role("heading", name="Discover のページ"))
+    expect(pages.get_by_role("row").nth(1)).to_contain_text("LogiShift")
+    expect(pages.get_by_role("columnheader", name="掲載順位")).to_have_count(0)
+    page.get_by_role("button", name="Bing", exact=True).click()
+    expect(page.get_by_role("heading", name="Discover", exact=True)).to_have_count(0, timeout=20_000)
 
 
 def test_link_cloudflare_and_access(page: Page, base_url: str) -> None:

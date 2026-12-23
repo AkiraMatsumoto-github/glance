@@ -112,6 +112,15 @@ export type SeoIndex = {
   daily: { date: string; pages: number }[] | null;
 };
 
+// Google の Discover の数字（掲載順位は無いので null）。検索の数字とは足さない
+export type SeoDiscover = {
+  totals: SeoTotals;
+  compare_totals: SeoTotals | null;
+  daily: SeoDay[];
+  compare_daily: SeoDay[] | null;
+  pages: SeoPage[];
+};
+
 export type SeoSite = {
   site_id: number;
   name: string;
@@ -123,6 +132,7 @@ export type SeoSite = {
   pages: SeoPage[];
   crawl: CrawlDay[] | null;
   index: SeoIndex;
+  discover: SeoDiscover | null; // Google だけ
 };
 
 export type Seo = {

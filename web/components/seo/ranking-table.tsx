@@ -24,7 +24,7 @@ import { ctr, formatMetric } from "@/lib/seo-metrics";
 import type { SeoSite } from "@/lib/types";
 import { NUM, cn } from "@/lib/utils";
 
-// クエリ・ページの一覧（docs/01_design/screen_design.md §7）。選んだサイトをまとめて、クリックの多い順に20件。
+// クエリ・ページ・Discover のページの一覧（docs/01_design/screen_design.md §7）。選んだサイトをまとめて、クリックの多い順に20件。
 // 「もっと見る」で100件まで。見出しを押すと、その列で並べ替える（table-parts.tsx の useSort。2026-12-01 から。
 // 初めは「すべて／増えた／減った」の切り替えだった）。「前と比べて」はクリックの差で並べる。
 // API はサイトごとの上位100件を返すので、どのサイトの組み合わせでも上位100件はこの中に入る
@@ -42,13 +42,17 @@ type Row = {
   change: number | null; // 比べる期間との差。比べないとき・比べる期間にそのサイトの数字が無いときは null
 };
 
-function rowsOf(kind: "query" | "page", sites: SeoSite[]): Row[] {
+type Kind = "query" | "page" | "discover";
+
+const TITLES: Record<Kind, string> = { query: "クエリ", page: "ページ", discover: "Discover のページ" };
+
+function rowsOf(kind: Kind, sites: SeoSite[]): Row[] {
   return sites.flatMap((site) => {
     const items =
       kind === "query"
         ? site.queries.map((q) => ({ ...q, name: q.query, path: null }))
         : // タイトルが無ければ（本物は今は無い）、パスを名前にする
-          site.pages.map((p) => ({ ...p, name: p.title ?? p.path, path: p.title ? p.path : null }));
+          (kind === "page" ? site.pages : (site.discover?.pages ?? [])).map((p) => ({ ...p, name: p.title ?? p.path, path: p.title ? p.path : null }));
     return items.map((item) => ({
       key: `${site.site_id}:${item.path ?? item.name}`,
       name: item.name,
@@ -79,13 +83,14 @@ export function RankingTable({
   colors,
   hasCompare,
 }: {
-  kind: "query" | "page";
+  kind: Kind;
   sites: SeoSite[];
   colors: Map<number, string>;
   hasCompare: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const noun = kind === "query" ? "クエリ" : "ページ";
+  const title = TITLES[kind];
+  const hasPosition = kind !== "discover"; // Discover には掲載順位が無い
   // 「前と比べて」は、比べるときだけ並べられる（比べるのをやめたら、初めの並びに戻る）
   const columns: Record<string, SortColumn<Row>> = {
     ...COLUMNS,
@@ -100,7 +105,7 @@ export function RankingTable({
     <section className={PANEL}>
       <div className="border-b px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="text-base font-medium">{noun}</h2>
+          <h2 className="text-base font-medium">{title}</h2>
         </div>
         {sites.length > 0 && <SeriesLegend sites={sites} colors={colors} />}
       </div>
@@ -108,7 +113,7 @@ export function RankingTable({
       {sites.length === 0 ? (
         <SelectPrompt />
       ) : shown.length === 0 ? (
-        <p className="px-4 py-6 text-ink-3">この期間に表示された{noun}はありません。</p>
+        <p className="px-4 py-6 text-ink-3">この期間に表示された{title}はありません。</p>
       ) : (
         <>
           {/* スマホでは、列を中身の幅にし、名前は幅を決めて省略して、表を横にスクロールさせる */}
@@ -133,12 +138,14 @@ export function RankingTable({
                 <SortHead column="impressions" sorter={sorter} className={`w-20 ${NUM}`}>
                   表示回数
                 </SortHead>
-                <SortHead column="ctr" sorter={sorter} className={`w-16 ${NUM}`}>
+                <SortHead column="ctr" sorter={sorter} className={cn("w-16", NUM, !hasPosition && "w-20 pr-4")}>
                   CTR
                 </SortHead>
-                <SortHead column="position" sorter={sorter} className={`w-20 ${NUM} pr-4`}>
-                  掲載順位
-                </SortHead>
+                {hasPosition && (
+                  <SortHead column="position" sorter={sorter} className={`w-20 ${NUM} pr-4`}>
+                    掲載順位
+                  </SortHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -163,8 +170,8 @@ export function RankingTable({
                     </TableCell>
                   )}
                   <TableCell className={NUM}>{formatNumber(row.impressions)}</TableCell>
-                  <TableCell className={NUM}>{formatMetric(ctr(row), "ctr")}</TableCell>
-                  <TableCell className={`${NUM} pr-4`}>{formatMetric(row.position, "position")}</TableCell>
+                  <TableCell className={cn(NUM, !hasPosition && "pr-4")}>{formatMetric(ctr(row), "ctr")}</TableCell>
+                  {hasPosition && <TableCell className={`${NUM} pr-4`}>{formatMetric(row.position, "position")}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>

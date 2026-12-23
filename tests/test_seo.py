@@ -53,6 +53,14 @@ async def test_demo_google(client: AsyncClient) -> None:
     assert [q["clicks"] for q in site["queries"]] == sorted((q["clicks"] for q in site["queries"]), reverse=True)
     assert site["pages"][0]["path"].startswith("/")
     assert site["crawl"] is None
+    # Discover は Google の画面の中に出す。合計はページを足したもの（丸めの分だけずれる）で、掲載順位は無い
+    discover = site["discover"]
+    assert len(discover["daily"]) == len(discover["compare_daily"]) == 28
+    assert discover["totals"]["clicks"] == sum(d["clicks"] for d in discover["daily"]) > 0
+    assert discover["totals"]["position"] is None and all(p["position"] is None for p in discover["pages"])
+    assert discover["pages"] and "compare_clicks" in discover["pages"][0]
+    # Discover に出ないサイトもある
+    assert body["sites"][2]["discover"]["totals"]["impressions"] == 0 and body["sites"][2]["discover"]["pages"] == []
     # インデックスの目安（本物と同じ形）
     index = site["index"]
     assert set(index) == {"sitemap_urls", "sitemap_checked_at", "indexed", "pages_shown", "daily"}
@@ -69,6 +77,7 @@ async def test_demo_bing(client: AsyncClient) -> None:
     assert body["compare"] is None and site["compare_totals"] is None
     assert site["totals"]["position"] is None  # Bing の日ごとの数字に掲載順位はない
     assert site["queries"] == []  # Bing のクエリは今は取らない
+    assert site["discover"] is None
     assert len(site["crawl"]) == 7 and {"crawled", "indexed", "errors"} <= set(site["crawl"][0])
     assert site["pages"][0]["compare_clicks"] is None
     # Bing のインデックスは、クロールの数字の期間の最後の日のインデックス数

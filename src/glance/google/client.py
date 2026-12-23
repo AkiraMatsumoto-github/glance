@@ -81,6 +81,10 @@ class BreakdownRow:
     active_users: int
 
 
+# Search Console の検索タイプ（data_sources.md §3）
+SearchType = Literal["web", "discover"]
+
+
 @dataclass(frozen=True)
 class GscRow:
     """Search Console の検索パフォーマンスの1行。keys は、頼んだ軸（dimensions）の順の値。"""
@@ -88,7 +92,7 @@ class GscRow:
     keys: list[str]
     clicks: int
     impressions: int
-    position: float
+    position: float | None  # ディスカバーでは返らない（None）
 
 
 @dataclass(frozen=True)
@@ -149,9 +153,17 @@ class GoogleClient(Protocol):
         ...
 
     async def gsc_search_analytics(
-        self, site_url: str, start: date, end: date, dimensions: list[str], start_row: int, row_limit: int
+        self,
+        site_url: str,
+        search_type: SearchType,
+        start: date,
+        end: date,
+        dimensions: list[str],
+        start_row: int,
+        row_limit: int,
     ) -> list[GscRow]:
-        """検索パフォーマンス（searchAnalytics.query。検索タイプは web、確定データのみ。data_sources.md §3）。"""
+        """検索パフォーマンス（searchAnalytics.query。確定データのみ）。検索タイプごとに取る。ディスカバーは、軸にデバイスと
+        クエリを使えず、掲載順位が返らない（data_sources.md §3）。"""
         ...
 
     async def ga4_report(

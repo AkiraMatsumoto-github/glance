@@ -18,7 +18,7 @@ from glance.google.fake import FakeGoogleClient
 from glance.google.client import GoogleQuotaExceeded, GscRow
 from glance.sync import google as google_sync
 from glance.sync import gsc
-from glance.sync.gsc import GscSync, gsc_values, months_ago
+from glance.sync.gsc import GSC_TABLES, GscSync, gsc_values, months_ago
 from glance.sync.runner import Syncer
 from glance.sync.sitemap import (
     FakeSitemapFetcher,
@@ -70,13 +70,23 @@ def test_values() -> None:
 
 def test_gsc_values_merge_same_path() -> None:
     rows = [
-        GscRow(["2026-11-01", "https://a.example/x?p=1"], clicks=2, impressions=10, position=2.0),
-        GscRow(["2026-11-01", "https://a.example/x"], clicks=1, impressions=30, position=6.0),
+        GscRow(["2026-11-01", "https://a.example/x?p=1", "MOBILE"], clicks=2, impressions=10, position=2.0),
+        GscRow(["2026-11-01", "https://a.example/x", "MOBILE"], clicks=1, impressions=30, position=6.0),
     ]
-    [value] = gsc_values(1, ["date", "page"], rows)
+    [value] = gsc_values(1, GSC_TABLES["gsc_page"], rows)
     assert (value["page"], value["clicks"], value["impressions"]) == ("/x", 3, 40)
     assert value["position_weighted"] == 2.0 * 10 + 6.0 * 30
     assert value["position"] == pytest.approx(5.0)
+
+
+def test_gsc_values_discover_has_no_position() -> None:
+    rows = [
+        GscRow(["2026-11-01", "https://a.example/x?p=1"], clicks=2, impressions=10, position=None),
+        GscRow(["2026-11-01", "https://a.example/x"], clicks=1, impressions=30, position=None),
+    ]
+    assert gsc_values(1, GSC_TABLES["gsc_discover_page"], rows) == [
+        {"site_id": 1, "date": date(2026, 11, 1), "page": "/x", "clicks": 3, "impressions": 40}
+    ]
 
 
 async def test_sync_fills_tables_and_logs(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
@@ -132,10 +142,10 @@ class FailingOnce(FakeGoogleClient):
         super().__init__(latency=(0, 0))
         self.fail_on: date | None = TODAY - timedelta(days=5)
 
-    async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+    async def gsc_search_analytics(self, site_url, search_type, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
         if start == self.fail_on:
             raise TimeoutError("時間切れ")
-        return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
+        return await super().gsc_search_analytics(site_url, search_type, start, end, dimensions, start_row, row_limit)
 
 
 @pytest.mark.parametrize("google", [FailingOnce()])
@@ -161,12 +171,12 @@ class QuotaTwice(FakeGoogleClient):
         super().__init__(latency=(0, 0))
         self.calls: dict[tuple, int] = {}
 
-    async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+    async def gsc_search_analytics(self, site_url, search_type, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
         key = (start, tuple(dimensions))
         self.calls[key] = self.calls.get(key, 0) + 1
         if self.calls[key] <= 2:
             raise GoogleQuotaExceeded("Quota exceeded")
-        return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
+        return await super().gsc_search_analytics(site_url, search_type, start, end, dimensions, start_row, row_limit)
 
 
 @pytest.mark.parametrize("google", [QuotaTwice()])
@@ -185,13 +195,13 @@ class NoDataUntil(FakeGoogleClient):
         self.first = TODAY - timedelta(days=5)
         self.asked: list[date] = []
 
-    async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+    async def gsc_search_analytics(self, site_url, search_type, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
         self.asked.append(start)
         if start == TODAY:
             raise TimeoutError("時間切れ")
         if start < self.first:
             return []
-        return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
+        return await super().gsc_search_analytics(site_url, search_type, start, end, dimensions, start_row, row_limit)
 
 
 @pytest.mark.parametrize("google", [NoDataUntil()])
@@ -213,12 +223,12 @@ class CountingDays(FakeGoogleClient):
         self.days: list[date] = []
         self.since = date.min
 
-    async def gsc_search_analytics(self, site_url, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+    async def gsc_search_analytics(self, site_url, search_type, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
         if dimensions == ["date", "country", "device"]:
             self.days.append(start)
         if start < self.since:
             return []
-        return await super().gsc_search_analytics(site_url, start, end, dimensions, start_row, row_limit)
+        return await super().gsc_search_analytics(site_url, search_type, start, end, dimensions, start_row, row_limit)
 
 
 @pytest.mark.parametrize("google", [CountingDays()])
@@ -246,6 +256,81 @@ async def test_sync_months_fills_only_missing_past_days(
     google.days.clear()
     assert all(o.error is None for o in await past.run({"gsc"}))
     assert google.days == recent
+
+
+# --- ディスカバー -------------------------------------------------------------------------------
+
+
+def _web_rows(database_url: str) -> list[list[tuple]]:
+    return [db_query(database_url, f"SELECT * FROM {table} ORDER BY 1, 2, 3, 4") for table in ("gsc_site", "gsc_page", "gsc_query_page")]
+
+
+async def test_discover_fills_its_own_table(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    site = await linked_site(logged_in)
+    await syncer(app).run({"gsc"})
+    # 検索の回では、ディスカバーを取らない（SEO の画面の数字を待たせないため、別の回で取る）
+    assert db_query(database_url, "SELECT count(*) FROM gsc_discover_page") == [(0,)]
+    web = _web_rows(database_url)
+    assert all(web)
+
+    [outcome] = await syncer(app).run_gsc_discover([site["id"]])
+    assert (outcome.table, outcome.error) == ("gsc_discover_page", None)
+    start = months_ago(TODAY, 2)
+    days = (TODAY - start).days + 1
+    assert db_query(database_url, "SELECT min(date), max(date), count(*) FROM gsc_discover_page") == [(start, TODAY, days * 4)]
+    assert ("/tools/倉庫/",) in db_query(database_url, "SELECT DISTINCT page FROM gsc_discover_page")
+    assert _web_rows(database_url) == web  # 検索の数字は変わらない
+
+    # もう一度取っても行は重ならず、取得済みの最終日の3日前から取り直す
+    [again] = await syncer(app).run_gsc_discover([site["id"]])
+    assert again.start == TODAY - timedelta(days=3)
+    assert db_query(database_url, "SELECT count(*) FROM gsc_discover_page") == [(days * 4,)]
+
+    # 紐づけ先を変えると、前の先の数字を消す
+    await logged_in.put(f"/api/sites/{site['id']}/gsc", json={"site_url": "https://www.logishift.example/"})
+    assert db_query(database_url, "SELECT count(*) FROM gsc_discover_page") == [(0,)]
+
+
+async def test_discover_logs_users_that_are_not_allowed(app: FastAPI, logged_in: AsyncClient) -> None:
+    await linked_site(logged_in)
+    [outcome] = await make_syncer(app, at_noon(TODAY), allowed_emails=[]).run_gsc_discover(None)
+    assert outcome.table == "gsc_discover_page" and "許可リストにいません" in (outcome.error or "")
+
+
+class HoldDiscover(FakeGoogleClient):
+    """ディスカバーは、放すまで返さず、そのあと失敗する。"""
+
+    def __init__(self) -> None:
+        super().__init__(latency=(0, 0))
+        self.asked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def gsc_search_analytics(self, site_url, search_type, start, end, dimensions, start_row, row_limit):  # type: ignore[no-untyped-def]
+        if search_type == "discover":
+            self.asked.set()
+            await self.release.wait()
+            raise TimeoutError("時間切れ")
+        return await super().gsc_search_analytics(site_url, search_type, start, end, dimensions, start_row, row_limit)
+
+
+@pytest.mark.parametrize("google", [HoldDiscover()])
+async def test_open_shows_web_before_discover(
+    app: FastAPI, google: HoldDiscover, logged_in: AsyncClient, database_url: str
+) -> None:
+    await add_site(logged_in, "900000001", "sc-domain:logishift.example")
+    await logged_in.post("/api/sync", json={})
+    await asyncio.wait_for(google.asked.wait(), timeout=30)
+    # 検索を取り終えた所で終わった回数が増える（画面が SEO の数字を読み直す）。ディスカバーはまだ取っている
+    status = (await logged_in.get("/api/sync")).json()
+    assert "gsc" in status["running"] and status["finished"]["gsc"] == 1
+    assert db_query(database_url, "SELECT max(date) IS NOT NULL FROM gsc_site") == [(True,)]
+    google.release.set()
+    await app.state.auto_sync.wait()
+    status = (await logged_in.get("/api/sync")).json()
+    assert status["running"] == [] and status["finished"]["gsc"] == 2
+    # ディスカバーが失敗しても、検索の取得ログは成功のまま
+    failed = db_query(database_url, "SELECT table_name FROM sync_runs WHERE source = 'gsc' AND NOT ok")
+    assert failed == [("gsc_discover_page",)]
 
 
 # --- GET /api/seo ----------------------------------------------------------------------------
@@ -294,6 +379,42 @@ async def test_seo_report(app: FastAPI, logged_in: AsyncClient, database_url: st
     past = (await logged_in.get("/api/seo", params={"compare": "previous_year"})).json()["sites"][0]
     assert past["compare_totals"] == {"clicks": 0, "impressions": 0, "position": None}
     assert all(q["compare_clicks"] is None for q in past["queries"])
+
+
+async def test_seo_report_discover(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:
+    site = await linked_site(logged_in)
+    await syncer(app, date.today()).run({"gsc", "bing"})
+    params = {"period": "last_7_days"}
+    before = (await logged_in.get("/api/seo", params=params)).json()["sites"][0]
+    # まだ取り込んでいなければ 0 で、比べられない
+    assert before["discover"]["totals"] == {"clicks": 0, "impressions": 0, "position": None}
+    assert before["discover"]["pages"] == []
+
+    # 数字のある日が途切れている（期間の最初の日だけ）
+    day = date.today() - timedelta(days=6)
+    for path, clicks, impressions in (("/a", 5, 100), ("/b", 20, 300)):
+        db_query(database_url, "INSERT INTO gsc_discover_page VALUES (%s, %s, %s, %s, %s)", (site["id"], day, path, clicks, impressions))
+    body = (await logged_in.get("/api/seo", params=params)).json()
+    # 期間は検索の最終日で決まる（Discover の最終日まで戻らない）
+    assert body["period"]["end"] == body["data_until"] == date.today().isoformat()
+    after = body["sites"][0]
+    discover = after["discover"]
+    assert discover["totals"] == {"clicks": 25, "impressions": 400, "position": None}
+    assert [d["clicks"] for d in discover["daily"]] == [25, 0, 0, 0, 0, 0, 0]
+    assert [(p["path"], p["clicks"], p["position"], p["compare_clicks"]) for p in discover["pages"]] == [
+        ("/b", 20, None, None), ("/a", 5, None, None)
+    ]
+    # 検索の数字には足さない
+    assert {k: v for k, v in after.items() if k != "discover"} == {k: v for k, v in before.items() if k != "discover"}
+
+    # 比べる期間に Discover の数字があれば、その期間に無いページは 0 として比べる
+    db_query(database_url, "INSERT INTO gsc_discover_page VALUES (%s, %s, '/b', 3, 50)", (site["id"], day - timedelta(days=1)))
+    discover = (await logged_in.get("/api/seo", params=params)).json()["sites"][0]["discover"]
+    assert discover["compare_totals"] == {"clicks": 3, "impressions": 50, "position": None}
+    assert [p["compare_clicks"] for p in discover["pages"]] == [3, 0]
+
+    bing = (await logged_in.get("/api/seo", params={"engine": "bing"})).json()
+    assert bing["sites"][0]["discover"] is None
 
 
 async def test_seo_report_is_per_tenant(app: FastAPI, logged_in: AsyncClient, database_url: str) -> None:

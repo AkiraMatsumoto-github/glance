@@ -1,5 +1,7 @@
 """本物の Google のクライアント（GA4・Search Console）の、応答の読み取りとエラーの変換（Google の応答は作って渡す）。"""
 
+import json
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,7 +12,15 @@ from google.api_core import exceptions as api_errors
 from google.auth.exceptions import RefreshError
 
 from glance.auth.crypto import TokenCipher
-from glance.google.client import GooglePermissionDenied, GoogleQuotaExceeded, GoogleUnavailable, GscApiDisabled, ReauthRequired
+from glance.google.client import (
+    GooglePermissionDenied,
+    GoogleQuotaExceeded,
+    GoogleUnavailable,
+    GscApiDisabled,
+    GscRow,
+    ReauthRequired,
+    SearchType,
+)
 from glance.google.real import RealGoogleClient
 
 
@@ -239,3 +249,28 @@ async def test_list_gsc_sites_network_error() -> None:
 
     with pytest.raises(GoogleUnavailable, match="ConnectTimeout"):
         await gsc_client(handler).list_gsc_sites()
+
+
+@pytest.mark.parametrize(("search_type", "position"), [("web", 3.5), ("discover", None)])
+async def test_gsc_search_analytics_types(search_type: SearchType, position: float | None) -> None:
+    seen: list[dict] = []
+    # ディスカバーの行には position が無い（2026-12-23 に本物で確かめた形）
+    row = {"keys": ["2026-12-17", "https://example.com/a"], "clicks": 2, "impressions": 40, "ctr": 0.05}
+    if position is not None:
+        row["position"] = position
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"rows": [row]})
+
+    day = date(2026, 12, 17)
+    rows = await gsc_client(handler).gsc_search_analytics("sc-domain:example.com", search_type, day, day, ["date", "page"], 0, 100)
+    assert rows == [GscRow(["2026-12-17", "https://example.com/a"], clicks=2, impressions=40, position=position)]
+    assert seen[0]["type"] == search_type
+
+
+async def test_gsc_web_row_without_position_is_an_error() -> None:
+    row = {"keys": ["2026-12-17"], "clicks": 2, "impressions": 40}
+    client = gsc_client(lambda _r: httpx.Response(200, json={"rows": [row]}))
+    with pytest.raises(KeyError):
+        await client.gsc_search_analytics("sc-domain:example.com", "web", date(2026, 12, 17), date(2026, 12, 17), ["date"], 0, 100)

@@ -12,31 +12,32 @@ import {
   formatMetricAxis,
   metricValue,
 } from "@/lib/seo-metrics";
-import type { SeoEngine, SeoSite } from "@/lib/types";
+import type { SeoSite } from "@/lib/types";
 
-// SEO の画面の「日ごとの推移」（docs/01_design/screen_design.md §7）。作りは共通の TrendSection
+// SEO の画面の「日ごとの推移」（docs/01_design/screen_design.md §7）。検索（Bing）と Discover で使う。作りは共通の TrendSection
 
 export function DailySection({
-  engine,
+  title,
+  metrics,
   sites,
   colors,
   showTotal,
   hasCompare,
 }: {
-  engine: SeoEngine;
-  sites: SeoSite[]; // 選んだサイト
+  title: string;
+  metrics: SeoMetric[]; // 切り替える指標（初めは先頭のもの）
+  sites: Pick<SeoSite, "site_id" | "name" | "daily" | "compare_daily">[]; // 選んだサイト
   colors: Map<number, string>;
   showTotal: boolean;
   hasCompare: boolean;
 }) {
-  const [metric, setMetric] = useState<SeoMetric>("clicks");
-  // Bing は日ごとの掲載順位がなく、推移はクリックと表示回数だけ（CTR も出さない）
-  const metrics: SeoMetric[] = engine === "bing" ? ["clicks", "impressions"] : ["clicks", "impressions", "ctr", "position"];
-  const chartMetric = metrics.includes(metric) ? metric : "clicks";
+  const [metric, setMetric] = useState<SeoMetric>(metrics[0]);
+  // Google から Bing に切り替えて、選んでいた指標が無くなったら先頭のものにする
+  const chartMetric = metrics.includes(metric) ? metric : metrics[0];
 
   return (
     <TrendSection
-      title="日ごとの推移"
+      title={title}
       controls={
         <Segmented
           label="指標"
